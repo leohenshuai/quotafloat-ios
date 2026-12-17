@@ -3,7 +3,7 @@ import WebKit
 
 @MainActor final class WebQuota: NSObject, WKNavigationDelegate {
     let view: WKWebView
-    static let page = URL(string:"https://chatgpt.com/codex/settings/usage")!
+    static let page = URL(string:"https://chatgpt.com/settings/usage")!
     private var probe: Timer?
     private var epoch = 0
     private var attempts = 0
@@ -60,7 +60,7 @@ import WebKit
     }
     func inspect() {
         probe?.invalidate()
-        guard let url = view.url, url.scheme == "https", url.host == "chatgpt.com", url.path.hasPrefix("/codex/") else { onResult?([],"请在官网完成登录，再点用量页"); return }
+        guard let url = view.url, url.scheme == "https", url.host == "chatgpt.com", (url.path.hasPrefix("/codex/") || url.path == "/settings/usage" || url.path == "/settings/usage/") else { onResult?([],"请在官网完成登录，再点用量页"); return }
         guard let path = Bundle.main.url(forResource:"QuotaPage",withExtension:"txt"), let js = try? String(contentsOf:path,encoding:.utf8) else { onResult?([],"缺少解析资源"); return }
         let generation = epoch
         view.evaluateJavaScript(js,in:nil,in:.defaultClient) { [weak self] result in

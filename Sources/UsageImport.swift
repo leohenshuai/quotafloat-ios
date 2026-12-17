@@ -31,7 +31,7 @@ struct UsageImport: View {
     @State private var message = ""
     var body: some View {
         Section("官网用量 · 手动快照") {
-            Link("在浏览器打开 \(v.title) 官方用量页",destination:URL(string:v.vendor == .codex ? "https://chatgpt.com/codex/settings/usage" : "https://claude.ai/settings/usage")!)
+            Link("在浏览器打开 \(v.title) 官方用量页",destination:URL(string:v.vendor == .codex ? "https://chatgpt.com/settings/usage" : "https://claude.ai/settings/usage")!)
             Text("仅复制用量数字，不要粘贴登录信息。先选已用或剩余，再将识别到的数字分配到对应周期，或直接填写。") .font(.caption)
             TextField("粘贴用量文字（可选）",text:$pasted,axis:.vertical).lineLimit(1...3)
             Picker("原文含义",selection:$used) { Text("剩余").tag(false); Text("已用").tag(true) }.pickerStyle(.segmented)
