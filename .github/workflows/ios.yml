@@ -1,0 +1,36 @@
+name: QuotaFloat unsigned IPA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test companion
+        run: python3 -B Companion/test_export.py
+      - name: Generate project
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Build unsigned app
+        run: |
+          set -euo pipefail
+          xcodebuild -project QuotaFloat.xcodeproj -scheme QuotaFloat -configuration Release -destination 'generic/platform=iOS' -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          mkdir Payload
+          cp -R DerivedData/Build/Products/Release-iphoneos/QuotaFloat.app Payload/
+          test -f Payload/QuotaFloat.app/Assets.car
+          test -x Payload/QuotaFloat.app/QuotaFloat
+          plutil -lint Payload/QuotaFloat.app/Info.plist
+          zip -qry QuotaFloat.ipa Payload
+          unzip -tq QuotaFloat.ipa
+          shasum -a 256 QuotaFloat.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuotaFloat-unsigned
+          path: QuotaFloat.ipa
+          if-no-files-found: error
