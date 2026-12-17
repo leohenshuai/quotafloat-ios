@@ -24,8 +24,8 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: 余量窗
-        CFBundleShortVersionString: '1.2'
-        CFBundleVersion: '3'
+        CFBundleShortVersionString: '1.3'
+        CFBundleVersion: '4'
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
@@ -48,8 +48,8 @@ targets:
       path: ReaderInfo.plist
       properties:
         CFBundleDisplayName: 余量窗读取器
-        CFBundleShortVersionString: '1.2'
-        CFBundleVersion: '3'
+        CFBundleShortVersionString: '1.3'
+        CFBundleVersion: '4'
         NSExtension:
           NSExtensionPointIdentifier: com.apple.Safari.web-extension
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SafariWebExtensionHandler

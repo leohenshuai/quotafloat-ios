@@ -31,6 +31,13 @@ jobs:
           for f in reader.js manifest.json background.js; do cmp "SafariReader/$f" "$ext/$f"; done
           test -x Payload/QuotaFloat.app/QuotaFloat
           plutil -lint Payload/QuotaFloat.app/Info.plist
+          for target in QuotaReader QuotaFloat; do
+            bundle=Payload/QuotaFloat.app
+            if [ "$target" = QuotaReader ]; then bundle="$ext"; fi
+            codesign --force --sign - --timestamp=none --entitlements "$target.entitlements" "$bundle"
+            codesign -d --entitlements :- "$bundle" > "$target.actual.plist"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' "$target.actual.plist")" = group.com.leohenshuai.quotafloat
+          done
           zip -qry QuotaFloat.ipa Payload
           unzip -tq QuotaFloat.ipa
           shasum -a 256 QuotaFloat.ipa
