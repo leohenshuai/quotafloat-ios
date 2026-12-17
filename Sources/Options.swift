@@ -85,6 +85,7 @@ struct Preferences: View {
             .confirmationDialog("移除该附加账号、密钥和本地快照？",isPresented:Binding(get:{pending != nil},set:{ if !$0 { pending = nil }}),presenting:pending) { p in
                 Button("移除",role:.destructive) {
                     guard !board.busy, Vault.save(p,nil) else { problem = "无法删除，请稍后重试"; return }
+                    board.disconnect(p)
                     Feed.remove(p)
                     UserDefaults.standard.removeObject(forKey:Snapshot.key(p))
                     if board.options.fixed == p.id { board.options.fixed = "" }

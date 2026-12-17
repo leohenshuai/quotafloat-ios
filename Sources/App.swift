@@ -28,7 +28,32 @@ import SwiftUI
         rows[v] = ms
         errors[v] = f.date.timeIntervalSinceNow < -1800 || ms.isEmpty ? "同步数据过期 · 请更新电脑端" : nil
     }
+    @Published var clients = [Profile:WebQuota]()
+    func openPage(_ v: Profile) {
+        if let c = clients[v] { c.refresh(); return }
+        clear(v)
+        let client = WebQuota(v)
+        clients[v] = client
+        errors[v] = "正在读取官网…"
+        client.onResult = { [weak self, weak client] meters,error in
+            guard let self = self, let client = client, self.clients[v] === client else { return }
+            self.errors[v] = error
+            self.rows[v] = error == nil ? meters : nil
+            self.dates[v] = error == nil ? Date() : nil
+            self.rebuild()
+        }
+        client.refresh()
+    }
+    func disconnect(_ v: Profile) {
+        if WebQuota.enabled(v) {
+            let c = clients.removeValue(forKey:v) ?? WebQuota(v)
+            c.disconnect(); UserDefaults.standard.removeObject(forKey:WebQuota.key(v)); clear(v)
+        }
+    }
     func tick() {
+        for v in clients.keys {
+            if let date = dates[v], Date().timeIntervalSince(date) >= Double(options.minutes*60+90) || rows[v]?.contains(where: { ($0.reset ?? .distantFuture) <= Date() }) == true { errors[v] = "额度待重新读取" }
+        }
         for (v,f) in Array(feeds) { apply(f,to:v) }; rebuild()
     }
     private var dates = [Profile:Date]()
@@ -38,6 +63,7 @@ import SwiftUI
         guard !busy, force || Date().timeIntervalSince(last) >= Double(options.minutes * 60) else { return }
         last = Date(); busy = true; defer { busy = false }
         for v in options.accounts {
+            if WebQuota.enabled(v) { openPage(v); continue }
             if v.vendor == .codex || v.vendor == .claude {
                 if let bookmark = Feed.saved(v) {
                     do { let f = try await Task.detached { try Feed.read(v,bookmark:bookmark) }.value; apply(f,to:v) }
@@ -173,8 +199,13 @@ struct Editor: View {
                     }.disabled(alias.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                 }
                 if v.vendor == .codex || v.vendor == .claude {
-                    FeedEditor(v:v,board:board)
-                    if Feed.saved(v) == nil { UsageImport(v:v,board:board) }
+                    if v.vendor == .codex { CodexConnect(v:v,board:board) }
+                    if !WebQuota.enabled(v) {
+                        FeedEditor(v:v,board:board)
+                        if Feed.saved(v) == nil {
+                            DisclosureGroup("备用 · 手动录入") { UsageImport(v:v,board:board) }
+                        }
+                    }
                 } else {
                 Section("连接") {
                     if v.vendor == .custom {
