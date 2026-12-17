@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+  /var/jb/usr/bin/uicache -p /var/jb/Applications/QuotaOne.app
+  echo '余量窗：请手动重新载入桌面后使用。'
+fi
+exit 0

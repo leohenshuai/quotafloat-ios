@@ -1,0 +1,10 @@
+Package: com.leohenshuai.quotaone
+Name: 余量窗
+Version: 0.2.0
+Architecture: iphoneos-arm64
+Maintainer: Quota One
+Section: Tweaks
+Depends: firmware (>= 16.0), mobilesubstrate, uikittools
+Conflicts: com.leohenshuai.quotahud
+Description: Quota One - account manager and global HUD in one rootless package.
+ Includes a modified OpenMinis interface and one SpringBoard component.

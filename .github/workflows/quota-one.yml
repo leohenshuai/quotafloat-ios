@@ -1,0 +1,33 @@
+name: Quota One rootless DEB
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rootless:
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Prepare native build tools
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          for tool in ninja llvm libarchive pkg-config meson dpkg; do brew list --versions "$tool" >/dev/null || brew install "$tool"; done
+          xcrun -sdk iphoneos metal --version || xcodebuild -downloadComponent MetalToolchain
+      - name: Build one rootless package
+        run: bash Rootless/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuotaOne-rootless
+          path: Rootless/QuotaOne_0.2.0_iphoneos-arm64.deb
+          if-no-files-found: error

@@ -1,0 +1,127 @@
+diff --git a/src/ios/Views/Providers/QuotaDetailSheet.swift b/src/ios/Views/Providers/QuotaDetailSheet.swift
+index 9de14c6..5f085e0 100644
+--- a/src/ios/Views/Providers/QuotaDetailSheet.swift
++++ b/src/ios/Views/Providers/QuotaDetailSheet.swift
+@@ -44,6 +44,11 @@ struct QuotaDetailSheet: View {
+                     switch display {
+                     case .pools(let sid):
+                         accountSection(sid)
++                        #if os(iOS)
++                        if sid.vendor == .codexSubscription {
++                            GlobalQuotaSwitch(instance:instanceId,subject:sid)
++                        }
++                        #endif
+                         ForEach(quota.pools(of: sid)) { pool in
+                             poolSection(pool)
+                         }
+@@ -247,3 +252,110 @@ struct QuotaDetailSheet: View {
+         }
+     }
+ }
++
++#if os(iOS)
++// GPL-3.0 · 2026-12-17: local opt-in numeric HUD bridge. No credential or account fields.
++import Combine
++import Darwin
++
++@MainActor private final class GlobalQuotaPublisher: ObservableObject {
++    static let shared = GlobalQuotaPublisher()
++    @Published var instance: String?
++    @Published var status = ""
++    private var subject: QuotaSubjectID?
++    private var watch: AnyCancellable?
++    private var styleToken:Int32 = -1
++    private var style:UInt64 = 0
++    private var nextPoll = Date.distantPast
++    private var minutes = 10
++    func configure(size:Int,alpha:Int,color:Int,interval:Int,threshold:Int,refresh:Int) {
++        style = UInt64(clamping:size) | (UInt64(clamping:alpha)<<8)
++        style |= UInt64(clamping:color)<<16
++        style |= UInt64(clamping:interval)<<24
++        style |= UInt64(clamping:threshold)<<32
++        if minutes != refresh { nextPoll = .distantPast }
++        minutes = max(5,min(30,refresh))
++        publishStyle()
++    }
++    private func publishStyle() {
++        if styleToken < 0 { guard notify_register_check(channel+".style",&styleToken) == 0 else { return } }
++        if notify_set_state(styleToken,style) == 0 { notify_post(channel+".style") }
++    }
++    private var clock: Timer?
++    private var token:Int32 = -1
++    private var dismissToken:Int32 = -1
++    private let channel = "com.leohenshuai.quota.hud.v1"
++    private static func minute(_ d:Date) -> UInt64 { UInt64(max(0,d.timeIntervalSince1970)/60) }
++    func begin(_ id:String,_ sid:QuotaSubjectID) {
++        stop()
++        guard notify_register_check(channel,&token) == 0 else { status = "系统通知通道不可用"; return }
++        guard notify_register_dispatch(channel+".close",&dismissToken,.main,{ _ in
++            Task { @MainActor in GlobalQuotaPublisher.shared.stop() }
++        }) == 0 else { stop(); status = "无法注册关闭通知"; return }
++        instance = id; subject = sid; nextPoll = .distantPast; publishStyle()
++        watch = QuotaStore.shared.$revision.receive(on:DispatchQueue.main).sink { [weak self] _ in
++            Task { @MainActor in self?.send() }
++        }
++        clock = Timer.scheduledTimer(withTimeInterval:60,repeats:true) { [weak self] _ in
++            Task { @MainActor in self?.poll() }
++        }
++        poll()
++    }
++    private func poll() {
++        guard let id = instance else { return }
++        send()
++        if instance != nil && Date() >= nextPoll { nextPoll = Date().addingTimeInterval(Double(minutes*60)); QuotaStore.shared.refreshIfDue(instanceId:id,reason:"global-quota-hud") }
++    }
++    func stop() {
++        watch = nil; clock?.invalidate(); clock = nil
++        if token >= 0 { notify_set_state(token,0); notify_post(channel); notify_cancel(token); token = -1 }
++        if dismissToken >= 0 { notify_cancel(dismissToken); dismissToken = -1 }
++        instance = nil; subject = nil; status = ""
++    }
++    private func send() {
++        guard let id = instance else { return }
++        let store = QuotaStore.shared
++        guard let p = ProviderConfigStore.shared.instance(for:id), p.isEnabled,
++              case .pools(let sid) = store.display(for:p), sid == subject else { stop(); return }
++        let now = Date(), policy = QuotaFreshnessPolicy()
++        var left:[UInt64] = [127,127], reset:[UInt64] = [0,0]
++        var oldest = Self.minute(now)
++        let key = QuotaPoolKey(subject:sid,family:"codex")
++        for w in store.pools(of:sid).first(where:{ $0.id == key })?.windows ?? [] {
++            guard policy.freshness(of:w,now:now) == .fresh,
++                  let u = w.utilization(poolKind:.usageWindow,unlimited:false) else { continue }
++            let i:Int
++            if w.duration == 18000 || w.id == "5h" { i = 0 }
++            else if w.duration == 604800 || w.id == "7d" { i = 1 }
++            else { continue }
++            let used = NSDecimalNumber(decimal:u.percent).doubleValue
++            guard used.isFinite, used >= 0 else { continue }
++            left[i] = UInt64(max(0,100-used).rounded(.down))
++            oldest = min(oldest,Self.minute(w.observedAt))
++            if let r = w.resetsAt { reset[i] = Self.minute(r) }
++        }
++        var word:UInt64 = 0
++        if left.contains(where:{ $0 <= 100 }) {
++            word = left[0] | (left[1] << 7) | ((oldest & 0x3fffff) << 42)
++            for i in 0...1 where reset[i] > oldest && reset[i]-oldest < 16384 {
++                word |= (reset[i]-oldest) << (14+i*14)
++            }
++        }
++        guard notify_set_state(token,word) == 0, notify_post(channel) == 0 else { stop(); status = "系统拒绝发送额度"; return }
++        status = word == 0 ? "等待有效的 5 小时或每周额度" : "已发送本机额度 · 请查看桌面"
++    }
++}
++@MainActor private struct GlobalQuotaSwitch:View {
++    let instance:String
++    let subject:QuotaSubjectID
++    @ObservedObject private var sender = GlobalQuotaPublisher.shared
++    var body:some View {
++        Section {
++            Toggle("全局余量悬浮窗",isOn:Binding(get:{ sender.instance == instance },set:{ value in
++                if value { sender.begin(instance,subject) } else { sender.stop() }
++            }))
++            if sender.instance == instance || sender.instance == nil { Text(sender.status).font(.caption) }
++        } footer: { Text("已集成桌面插件。仅发送比例和时间，其他本机进程可能读取。切换会替换当前显示；过期自动隐藏。") }
++    }
++}
++#endif

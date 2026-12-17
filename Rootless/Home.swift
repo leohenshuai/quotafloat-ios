@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Quota One, 2026-12-17. Added to the upstream iOS module by prepare.py.
+#if os(iOS)
+@main
+struct QuotaOneApp: App {
+    var body: some Scene { WindowGroup { QuotaOneHome() } }
+}
+
+@MainActor private struct QuotaOneHome: View {
+    @ObservedObject var config = ProviderConfigStore.shared
+    @ObservedObject var store = QuotaStore.shared
+    @ObservedObject var hud = GlobalQuotaPublisher.shared
+    @Environment(\.scenePhase) private var phase
+    @State private var selection: QuotaSheetTarget?
+    @AppStorage("qh.size") var size = 100
+    @AppStorage("qh.alpha") var alpha = 90
+    @AppStorage("qh.color") var color = 0
+    @AppStorage("qh.interval") var interval = 5
+    @AppStorage("qh.refresh") var refresh = 10
+    @AppStorage("qh.threshold") var threshold = 10
+    private var visible:[ProviderInstance] { config.instances.filter { $0.isEnabled } }
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    NavigationLink { ProviderInstancesView() } label: { Label("添加与管理账号",systemImage:"person.crop.circle.badge.plus") }
+                    ForEach(visible) { p in
+                        Button { selection = QuotaSheetTarget(id:p.id) } label: {
+                            HStack {
+                                Text(p.label).foregroundColor(.primary); Spacer()
+                                if hud.instance == p.id { Image(systemName:"pin.fill") }
+                                Text(summary(p)).font(.caption.monospacedDigit())
+                                Image(systemName:"chevron.right").font(.caption)
+                            }
+                        }
+                    }
+                } header: { Text("我的套餐") } footer: { Text("点账号查看额度，在 ChatGPT 套餐详情中打开全局悬浮窗。切换账号时只显示最后选择的一个。") }
+                Section("桌面悬浮窗") {
+                    if hud.instance != nil { Button("关闭悬浮窗",role:.destructive) { hud.stop() } }
+                    if !hud.status.isEmpty { Text(hud.status).font(.caption) }
+                    Stepper("窗口大小  \(size)%",value:$size,in:75...135,step:5)
+                    Stepper("不透明度  \(alpha)%",value:$alpha,in:40...100,step:5)
+                    Picker("进度条",selection:$color) {
+                        Text("薄荷绿").tag(0); Text("蓝色").tag(1); Text("紫色").tag(2); Text("粉色").tag(3)
+                    }
+                    Stepper("橙色预警  ≤ \(threshold)%",value:$threshold,in:0...50,step:5)
+                    Picker("轮换间隔",selection:$interval) { ForEach([3,5,10,15,30],id:\.self) { i in Text("\(i) 秒").tag(i) } }
+                    Picker("检查刷新",selection:$refresh) { ForEach([5,10,15,30],id:\.self) { i in Text("\(i) 分钟").tag(i) } }
+                    Text("拖动移动 · 轻点折叠 · 长按关闭。系统暂停应用时不保证刷新，超过 15 分钟的读数隐藏。实际请求受服务商限频和原生额度策略约束。") .font(.footnote).foregroundColor(.secondary)
+                }
+                Section { Text("基于 OpenMinis 的非官方独立版本 · GPLv3").font(.caption) }
+            }
+            .navigationTitle("余量窗")
+            .sheet(item:$selection) { target in QuotaDetailSheet(instanceId:target.id) }
+            .onAppear { store.start(); refreshVisible(); sendStyle() }
+            .onChange(of:phase) { if $0 == .active { refreshVisible(); sendStyle() } }
+            .onChange(of:[size,alpha,color,interval,threshold,refresh]) { _ in sendStyle() }
+        }.tint(.mint).preferredColorScheme(.dark)
+    }
+    private func sendStyle() {
+        hud.configure(size:size,alpha:alpha,color:color,interval:interval,threshold:threshold,refresh:refresh)
+    }
+    private func refreshVisible() {
+        for p in visible { store.refreshIfDue(instanceId:p.id,reason:"quota-home") }
+    }
+    private func summary(_ p:ProviderInstance) -> String {
+        guard case .pools(let sid) = store.display(for:p) else { return "查看详情" }
+        let policy = QuotaFreshnessPolicy(), now = Date()
+        for pool in store.pools(of:sid) where pool.kind != .rateLimit {
+            if sid.vendor == .codexSubscription && pool.id != QuotaPoolKey(subject:sid,family:"codex") { continue }
+            var labels = [String]()
+            for w in pool.windows where policy.freshness(of:w,now:now) == .fresh {
+                if let u = w.utilization(poolKind:pool.kind,unlimited:pool.unlimited) {
+                    let used = NSDecimalNumber(decimal:u.percent).doubleValue
+                    if used.isFinite && used >= 0 { labels.append(QuotaFormat.windowLabel(w)+" \(Int(max(0,100-used)))%") }
+                }
+            }
+            if !labels.isEmpty { return labels.prefix(2).joined(separator:" · ") }
+            if let amount = pool.amounts?.remaining, policy.freshness(ofAmountsIn:pool,now:now) == .fresh { return QuotaFormat.amount(amount,unit:pool.unit) }
+        }
+        return "等待更新"
+    }
+}
+#endif
