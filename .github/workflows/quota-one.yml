@@ -19,8 +19,12 @@ jobs:
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64
+          xcode=$(python3 -c 'import glob,re; paths=[p for p in glob.glob("/Applications/Xcode_26*.app") if re.fullmatch(r"Xcode_26\.\d+(?:\.\d+)?\.app",p.split("/")[-1])]; print(max(paths,key=lambda p:tuple(map(int,re.findall(r"\d+",p)))))')
+          sudo xcode-select -s "$xcode/Contents/Developer"
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iOS SDK $sdk"
+          python3 -c 'import sys; assert tuple(map(int,sys.argv[1].split("."))) >= (26,2)' "$sdk"
           export HOMEBREW_NO_AUTO_UPDATE=1
           for tool in ninja llvm lld libarchive pkg-config meson dpkg; do brew list --versions "$tool" >/dev/null || brew install "$tool"; done
           echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
