@@ -29,8 +29,8 @@ import SwiftUI
         errors[v] = f.date.timeIntervalSinceNow < -1800 || ms.isEmpty ? "同步数据过期 · 请更新电脑端" : nil
     }
     @Published var clients = [Profile:WebQuota]()
-    func openPage(_ v: Profile) {
-        if let c = clients[v] { c.refresh(); return }
+    func openPage(_ v: Profile,interactive:Bool = false) {
+        if let c = clients[v] { if interactive { c.resumeLogin() } else { c.refresh() }; return }
         clear(v)
         let client = WebQuota(v)
         clients[v] = client
@@ -45,7 +45,7 @@ import SwiftUI
         client.refresh()
     }
     func disconnect(_ v: Profile) {
-        if WebQuota.enabled(v) {
+        if WebQuota.configured(v) {
             let c = clients.removeValue(forKey:v) ?? WebQuota(v)
             c.disconnect(); UserDefaults.standard.removeObject(forKey:WebQuota.key(v)); clear(v)
         }
@@ -64,6 +64,7 @@ import SwiftUI
         last = Date(); busy = true; defer { busy = false }
         for v in options.accounts {
             if WebQuota.enabled(v) { openPage(v); continue }
+            if clients[v] != nil { continue }
             if v.vendor == .codex || v.vendor == .claude {
                 if let bookmark = Feed.saved(v) {
                     do { let f = try await Task.detached { try Feed.read(v,bookmark:bookmark) }.value; apply(f,to:v) }
@@ -200,7 +201,7 @@ struct Editor: View {
                 }
                 if v.vendor == .codex || v.vendor == .claude {
                     if v.vendor == .codex { CodexConnect(v:v,board:board) }
-                    if !WebQuota.enabled(v) {
+                    if !WebQuota.enabled(v) && board.clients[v] == nil {
                         FeedEditor(v:v,board:board)
                         if Feed.saved(v) == nil {
                             DisclosureGroup("备用 · 手动录入") { UsageImport(v:v,board:board) }
