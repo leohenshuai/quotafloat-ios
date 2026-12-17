@@ -22,7 +22,11 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           export HOMEBREW_NO_AUTO_UPDATE=1
-          for tool in ninja llvm libarchive pkg-config meson dpkg; do brew list --versions "$tool" >/dev/null || brew install "$tool"; done
+          for tool in ninja llvm lld libarchive pkg-config meson dpkg; do brew list --versions "$tool" >/dev/null || brew install "$tool"; done
+          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
+          export PATH="$(brew --prefix lld)/bin:$PATH"
+          ld.lld --version
+          printf 'void probe(void) {}\n' | "$(brew --prefix llvm)/bin/clang" -target aarch64-linux-gnu -fuse-ld=lld -nostdlib -shared -x c - -o "$RUNNER_TEMP/quota-link-test.so"
           xcrun -sdk iphoneos metal --version || xcodebuild -downloadComponent MetalToolchain
       - name: Build one rootless package
         run: bash Rootless/build.sh
