@@ -50,7 +50,20 @@ import SwiftUI
             c.disconnect(); UserDefaults.standard.removeObject(forKey:WebQuota.key(v)); clear(v)
         }
     }
+    func readSafari(_ v:Profile) {
+        rows[v] = nil; dates[v] = nil
+        guard let b = SafariBridge.binding, b.id.uuidString == UserDefaults.standard.string(forKey:"quota.safari.session") else { errors[v] = "请检查 Safari 共享权限"; return }
+        guard let f = SafariBridge.report, f.id == b.id else { errors[v] = "等待 Safari 用量页同步"; return }
+        let date = Date(timeIntervalSince1970:Double(f.captured))
+        let values = f.windows.filter { $0.valid(Int(Date().timeIntervalSince1970)) }.sorted { $0.minutes < $1.minutes }
+        guard (-1800...60).contains(date.timeIntervalSinceNow), !values.isEmpty else { errors[v] = "数据过期，请在 Safari 刷新用量页"; return }
+        rows[v] = values.map { w in
+            Meter(label:w.minutes == 300 ? "5h" : "7天",text:"\(w.left)%",percent:w.left,reset:w.reset.map { Date(timeIntervalSince1970:Double($0)) })
+        }
+        dates[v] = date; errors[v] = nil
+    }
     func tick() {
+        for v in options.accounts where BrowserSource.active(v) { readSafari(v) }
         for v in clients.keys {
             if let date = dates[v], Date().timeIntervalSince(date) >= Double(options.minutes*60+90) || rows[v]?.contains(where: { ($0.reset ?? .distantFuture) <= Date() }) == true { errors[v] = "额度待重新读取" }
         }
@@ -63,6 +76,7 @@ import SwiftUI
         guard !busy, force || Date().timeIntervalSince(last) >= Double(options.minutes * 60) else { return }
         last = Date(); busy = true; defer { busy = false }
         for v in options.accounts {
+            if BrowserSource.active(v) { readSafari(v); continue }
             if WebQuota.enabled(v) { openPage(v); continue }
             if clients[v] != nil { continue }
             if v.vendor == .codex || v.vendor == .claude {
@@ -111,7 +125,7 @@ import SwiftUI
             guard v.visible, options.fixed.isEmpty || options.fixed == v.id else { continue }
             if let e = errors[v] { pages.append([v.title,e]); bars.append([]); continue }
             guard let data = rows[v], let date = dates[v] else { continue }
-            let stamp = (feeds[v] != nil ? "同步 " : (snapshots[v] == nil ? "" : "快照 ")) + date.formatted(.dateTime.month().day().hour().minute())
+            let stamp = (BrowserSource.active(v) ? "Safari " : "") + (feeds[v] != nil ? "同步 " : (snapshots[v] == nil ? "" : "快照 ")) + date.formatted(.dateTime.month().day().hour().minute())
             for i in stride(from:0,to:data.count,by:2) {
                 let items = data.dropFirst(i).prefix(2)
                 pages.append([v.title+"   剩余 · "+stamp]+items.map { options.line($0) })
@@ -171,7 +185,7 @@ import SwiftUI
                 .sheet(item:$selected) { v in Editor(v:v,board:board) }
                 .task { await board.refresh(force:false) }
                 .onReceive(clock) { _ in board.tick(); if selected == nil && !prefs { Task { await board.refresh(force:false) } } }
-                .onChange(of:phase) { p in if p == .active && selected == nil && !prefs { board.tick(); Task { await board.refresh(force:false) } } }
+                .onChange(of:phase) { p in if p == .active { board.tick() }; if p == .active && selected == nil && !prefs { Task { await board.refresh(force:false) } } }
             }.tint(.mint).preferredColorScheme(.dark)
         }
     }
@@ -200,8 +214,11 @@ struct Editor: View {
                     }.disabled(alias.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                 }
                 if v.vendor == .codex || v.vendor == .claude {
-                    if v.vendor == .codex { CodexConnect(v:v,board:board) }
-                    if !WebQuota.enabled(v) && board.clients[v] == nil {
+                    if v.vendor == .codex {
+                        SafariConnect(v:v,board:board)
+                        if !BrowserSource.active(v) { CodexConnect(v:v,board:board) }
+                    }
+                    if !BrowserSource.active(v) && !WebQuota.enabled(v) && board.clients[v] == nil {
                         FeedEditor(v:v,board:board)
                         if Feed.saved(v) == nil {
                             DisclosureGroup("备用 · 手动录入") { UsageImport(v:v,board:board) }

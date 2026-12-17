@@ -85,6 +85,9 @@ import WebKit
     private func failure(_ message:String) {
         cancelPending(); stage = .failed; hint = message; log(message); onResult?([],message)
     }
+    func suspendForSafari() {
+        cancelPending(); onResult = nil; view.navigationDelegate = nil; view.stopLoading()
+    }
     func disconnect() {
         cancelPending(); UserDefaults.standard.removeObject(forKey:Self.key(profile)+".verified"); onResult = nil; view.navigationDelegate = nil; view.stopLoading()
         view.configuration.websiteDataStore.removeData(ofTypes:WKWebsiteDataStore.allWebsiteDataTypes(),modifiedSince:.distantPast) {}
@@ -96,6 +99,11 @@ import WebKit
     private var redirected = false
     func webView(_ webView:WKWebView, decidePolicyFor action:WKNavigationAction, decisionHandler:@escaping (WKNavigationActionPolicy)->Void) {
         if action.targetFrame?.isMainFrame != false {
+            if action.request.url?.host?.lowercased() == "accounts.google.com" {
+                activeNavigation = nil; inLogin = true
+                failure("Google 登录请关闭此页，选择 Safari 同步")
+                decisionHandler(.cancel); return
+            }
             guard let u = action.request.url, Self.allowed(u), let h = u.host else {
                 failure("已阻止未授权跳转，请返回登录页"); decisionHandler(.cancel); return
             }
@@ -207,9 +215,9 @@ struct CodexConnect: View {
     @State private var present = false
     @State private var confirm = false
     var body: some View {
-        Section("ChatGPT · 自动识别") {
-            Button(WebQuota.enabled(v) ? "打开官方用量页" : (WebQuota.configured(v) ? "继续登录 ChatGPT" : "登录 ChatGPT 并读取额度")) { board.openPage(v,interactive:true); present = true }
-            Text("仅识别官网显示的 5 小时和每周额度。登录由网站处理；若官网拒绝内嵌登录，请使用电脑同步。iOS 16 重启应用后需重新登录。") .font(.caption)
+        Section("其他方式 · App 内登录") {
+            Button(WebQuota.enabled(v) ? "打开官方用量页" : (WebQuota.configured(v) ? "继续 App 内登录" : "使用非 Google 方式登录")) { board.openPage(v,interactive:true); present = true }
+            Text("仅识别官网显示的 5 小时和每周额度。登录由网站处理；Google 登录请用上方 Safari 入口。iOS 16 重启应用后需重新登录。") .font(.caption)
             if WebQuota.configured(v) {
                 if let e = board.errors[v] { Text(e).foregroundColor(.orange) }
                 Button("断开并清除本机网页会话",role:.destructive) { confirm = true }

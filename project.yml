@@ -6,7 +6,14 @@ targets:
   QuotaFloat:
     type: application
     platform: iOS
-    sources: [Sources]
+    sources: [Sources, SharedQuota]
+    dependencies:
+      - target: QuotaReader
+        embed: true
+    entitlements:
+      path: QuotaFloat.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.leohenshuai.quotafloat]
     settings:
       base:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -22,3 +29,27 @@ targets:
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+  QuotaReader:
+    type: app-extension
+    platform: iOS
+    sources: [SafariReader, SharedQuota]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.leohenshuai.quotafloat.reader
+        SWIFT_VERSION: '5.0'
+        TARGETED_DEVICE_FAMILY: '1'
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+    entitlements:
+      path: QuotaReader.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.leohenshuai.quotafloat]
+    info:
+      path: ReaderInfo.plist
+      properties:
+        CFBundleDisplayName: 余量窗读取器
+        CFBundleShortVersionString: '1.2'
+        CFBundleVersion: '3'
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.Safari.web-extension
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SafariWebExtensionHandler

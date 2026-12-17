@@ -13,6 +13,8 @@ jobs:
           persist-credentials: false
       - name: Test companion
         run: python3 -B Companion/test_export.py
+      - name: Check Safari bridge
+        run: node Tests/safari.cjs
       - name: Generate project
         run: |
           command -v xcodegen || brew install xcodegen
@@ -24,6 +26,9 @@ jobs:
           mkdir Payload
           cp -R DerivedData/Build/Products/Release-iphoneos/QuotaFloat.app Payload/
           test -f Payload/QuotaFloat.app/Assets.car
+          ext=Payload/QuotaFloat.app/PlugIns/QuotaReader.appex
+          test -x "$ext/QuotaReader"
+          for f in reader.js manifest.json background.js; do cmp "SafariReader/$f" "$ext/$f"; done
           test -x Payload/QuotaFloat.app/QuotaFloat
           plutil -lint Payload/QuotaFloat.app/Info.plist
           zip -qry QuotaFloat.ipa Payload

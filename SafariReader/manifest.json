@@ -1,0 +1,1 @@
+{"manifest_version":3,"name":"余量窗读取器","description":"仅在 ChatGPT 套餐用量页读取剩余额度与重置时间。","version":"1.0","permissions":["nativeMessaging"],"host_permissions":["https://chatgpt.com/*"],"background":{"scripts":["background.js"],"persistent":false},"content_scripts":[{"matches":["https://chatgpt.com/settings/usage*"],"js":["reader.js"],"run_at":"document_idle","all_frames":false}]}

@@ -1,0 +1,22 @@
+const fs=require('fs'), vm=require('vm'), assert=require('node:assert/strict');
+const read=f=>fs.readFileSync(f,'utf8');
+const reader=read('SafariReader/reader.js'),bg=read('SafariReader/background.js');
+assert.equal(reader,'const readQuota=()=>'+read('Sources/QuotaPage.txt').trim()+';\n'+read('Tests/reader-tail.js'));
+const manifest=JSON.parse(read('SafariReader/manifest.json'));
+assert.deepEqual(manifest.permissions,['nativeMessaging']);
+let handler, messages=[], timers=[], reloaded=0;
+const sender={id:'reader',frameId:0,url:'https://chatgpt.com/settings/usage'};
+const browser={runtime:{id:'reader',onMessage:{addListener:f=>handler=f},sendMessage:async m=>handler(m,sender),sendNativeMessage:async(_,m)=>{messages.push(m);return {status:'ok',auto:true}}}};
+vm.runInNewContext(bg,{browser,URL});
+const valid={type:'quota',windows:[{left:0,minutes:300,reset:null,private:'fake'}]};
+for (const p of [{id:'other'},{frameId:2},{url:'https://chatgpt.com/other'},{url:'https://notchatgpt.com/settings/usage'},{url:'http://chatgpt.com/settings/usage'}])assert.equal(handler(valid,{...sender,...p}),undefined);
+for (const left of [-1,101,'90',false])assert.equal(handler({type:'quota',windows:[{minutes:300,left,reset:null}]},sender),undefined);
+assert.equal(messages.length,0);handler(valid,sender);assert(!JSON.stringify(messages).includes('fake'));messages=[];
+const document={body:{innerText:'账号标识不应输出\n套餐限额\n每周限额\n3 天 2 小时后重置\n剩余 71%\n使用限额重置\n历史记录',appendChild(){}},createElement:()=>({style:{},remove(){}}),visibilityState:'visible'};
+const location={origin:'https://chatgpt.com',pathname:'/settings/usage',reload:()=>reloaded++};
+vm.runInNewContext(reader,{browser,document,location,setTimeout:(f,n)=>timers.push([f,n])});
+(async()=>{
+ await timers.shift()[0]();assert.equal(messages.length,1);assert.equal(messages[0].windows[0].left,71);assert(!JSON.stringify(messages).includes('账号'));
+ const timer=timers.find(t=>t[1]===600000)[0];document.visibilityState='hidden';await timer();assert.equal(reloaded,0);document.visibilityState='visible';await timer();assert.equal(reloaded,1);
+ location.pathname='/auth/login';await timer();assert.equal(reloaded,1);console.log('Safari parser, isolated message relay, visibility and refresh guards passed');
+})().catch(e=>{console.error(e);process.exitCode=1});
