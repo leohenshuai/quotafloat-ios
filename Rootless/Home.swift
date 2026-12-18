@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Quota One, 2026-12-17. Added to the upstream iOS module by prepare.py.
 #if os(iOS)
-@main
 struct QuotaOneApp: App {
     var body: some Scene { WindowGroup { QuotaOneHome() } }
 }
@@ -9,6 +8,7 @@ struct QuotaOneApp: App {
 @MainActor private struct QuotaOneHome: View {
     @ObservedObject var config = ProviderConfigStore.shared
     @ObservedObject var store = QuotaStore.shared
+    @ObservedObject private var background = OneBackground.shared
     @ObservedObject var hud = GlobalQuotaPublisher.shared
     @Environment(\.scenePhase) private var phase
     @State private var selection: QuotaSheetTarget?
@@ -61,6 +61,15 @@ struct QuotaOneApp: App {
                         }
                     }
                 } header: { Text("悬浮显示 · 已选 \(hud.chosen.count) 家") } footer: { Text("同时显示不同厂商。同厂商切换账号只替换该行。订阅显示已用和剩余，钱包仅显示首个可用币种余额。数据由本机通知传递，其他本机进程可能读取。") }
+                Section {
+                    Toggle("独立后台查询",isOn:Binding(get:{ background.enabled },set:{ background.toggle($0,hud);hud.publishStyle() }))
+                    if background.enabled {
+                        Button("检查后台服务") { background.inspect() }
+                    }
+                    if !background.message.isEmpty { Text(background.message).font(.caption).foregroundColor(.secondary) }
+                } header: { Text("后台服务 · 实验版") } footer: {
+                    Text("只查已勾选账号。后台使用系统网络直连厂商，不继承 App 专用代理。锁屏降频，解锁后按需补查。到期授权需回到 App 续期。关闭开关停止查询，不影响前台刷新。")
+                }
                 Section("桌面悬浮窗") {
                     if !hud.chosen.isEmpty { Button("关闭悬浮窗",role:.destructive) { hud.stop() } }
                     if !hud.status.isEmpty { Text(hud.status).font(.caption) }
@@ -79,19 +88,25 @@ struct QuotaOneApp: App {
                     }.pickerStyle(.segmented)
                     Picker("周期及贴边轮换",selection:$interval) { ForEach([3,5,10,15,30],id:\.self) { i in Text("\(i) 秒").tag(i) } }
                     Picker("检查刷新",selection:$refresh) { ForEach([5,10,15,30],id:\.self) { i in Text("\(i) 分钟").tag(i) } }
-                    Text("拖动定位 · 轻点贴边或展开 · 长按关闭。仅操作浮窗会重置空闲计时。进度条表示剩余比例。系统暂停应用时不保证刷新，超过 15 分钟的读数隐藏。实际请求受服务商限频和原生额度策略约束。") .font(.footnote).foregroundColor(.secondary)
+                    Text("拖动定位 · 轻点贴边或展开 · 长按关闭。仅操作浮窗会重置空闲计时。进度条表示剩余比例。后台服务关闭或不可用时，应用挂起会停止查询。后台开启时，15 分钟以上显示“旧”，超过 1 小时或已重置不显示；关闭时 15 分钟隐藏。实际请求受服务商限频和原生额度策略约束。") .font(.footnote).foregroundColor(.secondary)
                 }
                 Section { Text("基于 OpenMinis 的非官方独立版本 · GPLv3").font(.caption) }
             }
             .navigationTitle("余量窗")
             .sheet(item:$selection) { target in QuotaDetailSheet(instanceId:target.id) }
-            .onAppear { store.start(); refreshVisible(); sendStyle() }
-            .onChange(of:phase) { if $0 == .active { refreshVisible(); sendStyle() } }
+            .onAppear { store.start(); background.phase(phase == .active); refreshVisible(); sendStyle(); background.restore(hud) }
+            .onChange(of:phase) { background.phase($0 == .active); if $0 == .active { refreshVisible(); sendStyle(); background.restore(hud) } }
+            .onChange(of:config.oneReady) { _ in background.restore(hud) }
+            .onChange(of:store.revision) { _ in background.restore(hud) }
+            .onReceive(Timer.publish(every:30,on:.main,in:.common).autoconnect()) { _ in
+                if phase == .active && background.enabled { background.phase(true) }
+            }
             .onChange(of:[size,alpha,color,interval,threshold,refresh,dockSeconds,dockEdge]) { _ in sendStyle() }
         }.tint(.mint).preferredColorScheme(.dark)
     }
     private func sendStyle() {
         hud.configure(size:size,alpha:alpha,color:color,interval:interval,threshold:threshold,refresh:refresh,dockSeconds:dockSeconds,dockEdge:dockEdge)
+        if !hud.chosen.isEmpty { background.sync(hud) }
     }
     private func refreshVisible() {
         for p in visible { store.refreshIfDue(instanceId:p.id,reason:"quota-home") }

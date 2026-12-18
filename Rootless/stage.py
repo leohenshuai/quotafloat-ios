@@ -25,6 +25,11 @@ def layout(app,plugin,root,fixture=False):
     shutil.copy2(plugin,lib/'QuotaHUD.dylib');shutil.copy2(HERE/'HUD/QuotaHUD.plist',lib/'QuotaHUD.plist')
     doc=target/'usr/share/doc'/PKG;doc.mkdir(parents=True)
     shutil.copyfile(HERE/'HUD/LICENSE',doc/'copyright');shutil.copyfile(HERE/'README.md',doc/'README.md')
+    job=target/'Library/LaunchDaemons/com.leohenshuai.quotaone.worker.plist'
+    job.parent.mkdir(parents=True,exist_ok=True)
+    shutil.copyfile(HERE/'Package/worker.plist',job);job.chmod(0o644)
+    settings=plistlib.loads(job.read_bytes())
+    assert settings['UserName']=='mobile' and settings['ProgramArguments']==['/var/jb/Applications/QuotaOne.app/Minis','--quota-worker']
     ctrl=root/'DEBIAN';ctrl.mkdir()
     for f in ('control','postinst','prerm'):
         shutil.copyfile(HERE/'Package'/f,ctrl/f);(ctrl/f).chmod(0o644 if f=='control' else 0o755)

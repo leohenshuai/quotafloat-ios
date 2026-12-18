@@ -1,5 +1,14 @@
 #!/bin/sh
 set -e
+case "$1" in
+  remove|upgrade|deconfigure)
+    ctl=/var/jb/usr/bin/launchctl
+    if [ ! -x "$ctl" ]; then ctl=/bin/launchctl; fi
+    if "$ctl" print system/com.leohenshuai.quotaone.worker >/dev/null 2>&1; then
+      "$ctl" bootout system/com.leohenshuai.quotaone.worker
+    fi
+    ;;
+esac
 if [ "$1" = remove ]; then
   /var/jb/usr/bin/uicache -u /var/jb/Applications/QuotaOne.app
 fi

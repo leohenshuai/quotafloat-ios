@@ -39,7 +39,7 @@ def stage(root,fixture=False):
         provider.write_text(provider.read_text()+'\n'+(HERE/'DirectoryBackup.swift').read_text())
     sheet=ios/'Views/Providers/QuotaDetailSheet.swift'
     assert 'GlobalQuotaPublisher' in sheet.read_text() and 'MinisQuotaRenderer' not in sheet.read_text()
-    sheet.write_text(sheet.read_text()+'\n'+(HERE/'Home.swift').read_text()+'\n'+(HERE/'ProviderTools.swift').read_text())
+    sheet.write_text(sheet.read_text()+'\n'+(HERE/'Home.swift').read_text()+'\n'+(HERE/'ProviderTools.swift').read_text()+'\n'+(HERE/'Worker.swift').read_text())
     header=ios/'MinisApp-Bridging-Header.h'
     assert header.is_file();header.write_text(header.read_text()+'\n#import <notify.h>\n')
     for path in ios.rglob('*'):

@@ -16,7 +16,7 @@ static NSString *QHName(int slot){
     return @[@"OpenAI",@"Claude",@"Kimi Code",@"DeepSeek",@"Moonshot",@"硅基流动",@"OpenRouter",@"智谱 AI"][slot];
 }
 @interface QHPanel:NSObject
-{ int _slots[8]; }
+{ int _slots[8]; BOOL _old[8]; }
 @property(nonatomic,strong) UIView *stack;
 @property(nonatomic,strong) NSMutableArray<UILabel *> *lines;
 @property(nonatomic,strong) NSMutableArray<UIView *> *meters;
@@ -140,7 +140,7 @@ static NSString *QHName(int slot){
         if(r>=count)continue;
         CGFloat top=(6+61*r)*y;
         int p=values[r],eta=times[r];
-        UIColor *tint=p>=0&&p<=threshold?UIColor.systemOrangeColor:base;
+        UIColor *tint=_old[slots[r]]?UIColor.systemGray:(p>=0&&p<=threshold?UIColor.systemOrangeColor:base);
         name.frame=CGRectMake(14*x,top+3*y,91*x,20*y);
         detail.frame=CGRectMake(106*x,top+3*y,122*x,20*y);
         spent.frame=CGRectMake(14*x,top+23*y,84*x,21*y);
@@ -149,7 +149,7 @@ static NSString *QHName(int slot){
         detail.font=[UIFont systemFontOfSize:11*k];spent.font=[UIFont monospacedDigitSystemFontOfSize:12*k weight:UIFontWeightRegular];
         remain.font=[UIFont monospacedDigitSystemFontOfSize:15*k weight:UIFontWeightBold];
         name.textColor=UIColor.whiteColor;detail.textColor=spent.textColor=muted;remain.textColor=tint;
-        name.text=QHName(slots[r]);
+        name.text=_old[slots[r]]?[QHName(slots[r]) stringByAppendingString:@" · 旧"]:QHName(slots[r]);
         NSString *reset=eta<0?@"":(eta>=1440?[NSString stringWithFormat:@" · %d天%d时后重置",eta/1440,eta%1440/60]:[NSString stringWithFormat:@" · %d时%d分后重置",eta/60,eta%60]);
         detail.text=money[r]?@"账户余额":[(periods[r]?@"每周":@"5h") stringByAppendingString:reset];
         spent.text=money[r]?@"可用余额":[NSString stringWithFormat:@"已用 %d%%",100-p];
@@ -193,7 +193,10 @@ static NSString *QHName(int slot){
     for(int slot=0;slot<8;slot++) {
         uint64_t data=0;
         if(!(word&(1ULL<<slot))||_slots[slot]<0||notify_get_state(_slots[slot],&data)!=0||!data)continue;
-        if(((now-(data>>42))&0x3fffffULL)>=15)continue;
+        uint64_t age=(now-(data>>42))&0x3fffffULL;
+        uint64_t maxAge=(style&(1ULL<<54))?60:15;
+        if(age>=maxAge)continue;
+        _old[slot]=age>=15;
         int period=turn%2,minutes=-1,val=-1;
         if(slot<3){
             val=QHValue(data,now,period,&minutes);
@@ -251,11 +254,12 @@ static NSString *QHName(int slot){
     }
     CGFloat k=width/(mini?52:224);
     UIColor *accent=p>=0&&p<=threshold?UIColor.systemOrangeColor:@[[UIColor colorWithRed:.39 green:.89 blue:.77 alpha:1],UIColor.systemBlueColor,UIColor.systemPurpleColor,UIColor.systemPinkColor][color];
+    if(_old[slots[idx]])accent=UIColor.systemGray;
     self.win.layer.cornerRadius=(mini?15:19)*k;
     self.dot.hidden=self.period.hidden=self.resetText.hidden=self.used.hidden=self.caption.hidden=mini;
     self.dot.backgroundColor=self.fill.backgroundColor=self.caption.textColor=accent;
     self.dot.frame=CGRectMake(14*k,15*k,6*k,6*k);self.dot.layer.cornerRadius=3*k;
-    self.heading.text=QHName(slots[idx]);
+    self.heading.text=_old[slots[idx]]?[QHName(slots[idx]) stringByAppendingString:@" · 旧"]:QHName(slots[idx]);
     self.heading.textColor=mini?self.period.textColor:UIColor.whiteColor;
     self.heading.font=[UIFont systemFontOfSize:(mini?10:12)*k weight:UIFontWeightBold];
     self.heading.frame=mini?CGRectMake(3,4*k,width-6,18*k):CGRectMake(26*k,6*k,54*k,24*k);

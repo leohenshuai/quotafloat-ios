@@ -2,6 +2,12 @@
 set -e
 if [ "$1" = configure ]; then
   /var/jb/usr/bin/uicache -p /var/jb/Applications/QuotaOne.app
+  job=/var/jb/Library/LaunchDaemons/com.leohenshuai.quotaone.worker.plist
+  ctl=/var/jb/usr/bin/launchctl
+  if [ ! -x "$ctl" ]; then ctl=/bin/launchctl; fi
+  if ! "$ctl" bootstrap system "$job"; then
+    echo '服务未加载或已存在，请查看余量窗中的心跳状态。'
+  fi
   echo '余量窗：请手动重新载入桌面后使用。'
 fi
 exit 0

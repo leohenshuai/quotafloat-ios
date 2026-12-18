@@ -14,7 +14,7 @@ index 9de14c6..12975de 100644
                          ForEach(quota.pools(of: sid)) { pool in
                              poolSection(pool)
                          }
-@@ -247,3 +252,192 @@ struct QuotaDetailSheet: View {
+@@ -247,3 +252,198 @@ struct QuotaDetailSheet: View {
          }
      }
  }
@@ -69,6 +69,8 @@ index 9de14c6..12975de 100644
 +    private var style:UInt64 = 0
 +    private var nextPoll = Date.distantPast
 +    private var minutes = 10
++    var workerMinutes:Int { minutes }
++    var workerStyle:UInt64 { style }
 +    func configure(size:Int,alpha:Int,color:Int,interval:Int,threshold:Int,refresh:Int,dockSeconds:Int,dockEdge:Int) {
 +        style = UInt64(clamping:size) | (UInt64(clamping:alpha)<<8)
 +        style |= UInt64(clamping:color)<<16
@@ -82,9 +84,9 @@ index 9de14c6..12975de 100644
 +        minutes = max(5,min(30,refresh))
 +        publishStyle()
 +    }
-+    private func publishStyle() {
++    func publishStyle() {
 +        if styleToken < 0 { guard notify_register_check(channel+".style",&styleToken) == 0 else { return } }
-+        if notify_set_state(styleToken,style) == 0 { notify_post(channel+".style") }
++        if notify_set_state(styleToken,OneBackground.shared.enabled ? style | (UInt64(1)<<54) : style) == 0 { notify_post(channel+".style") }
 +    }
 +    private var clock: Timer?
 +    private var token:Int32 = -1
@@ -129,6 +131,7 @@ index 9de14c6..12975de 100644
 +        }
 +    }
 +    func stop() {
++        OneBackground.shared.stopped()
 +        watch = nil; clock?.invalidate(); clock = nil
 +        if token >= 0 { notify_set_state(token,0); notify_post(channel); notify_cancel(token); token = -1 }
 +        if dismissToken >= 0 { notify_cancel(dismissToken); dismissToken = -1 }
@@ -150,16 +153,19 @@ index 9de14c6..12975de 100644
 +            if notify_set_state(t,value) == 0 && value != 0 { mask |= UInt64(1)<<slot }
 +        }
 +        if chosen.isEmpty { stop(); return }
++        OneBackground.shared.sync(self)
 +        guard notify_set_state(token,mask) == 0, notify_post(channel) == 0 else { stop(); status = "系统拒绝发送额度"; return }
 +        status = "已选 \(chosen.count) 家 · 有效 \(mask.nonzeroBitCount) 家，缺失或过期数据不显示"
 +    }
 +    private func pack(_ sid:QuotaSubjectID,_ slot:Int) -> UInt64 {
-+        let store = QuotaStore.shared
++        Self.encodeRows(QuotaStore.shared.pools(of:sid),sid,slot)
++    }
++    static func encodeRows(_ pools:[QuotaPool],_ sid:QuotaSubjectID,_ slot:Int) -> UInt64 {
 +        let now = Date(), policy = QuotaFreshnessPolicy()
 +        var left:[UInt64] = [127,127], reset:[UInt64] = [0,0]
 +        var oldest = Self.minute(now)
 +        if slot >= 3 {
-+            for pool in store.pools(of:sid) where pool.kind == .prepaidBalance {
++            for pool in pools where pool.kind == .prepaidBalance {
 +                guard policy.freshness(ofAmountsIn:pool,now:now) == .fresh,
 +                      case .currency(let code) = pool.unit, ["USD","CNY"].contains(code),
 +                      let balance = pool.amounts?.remaining else { continue }
@@ -172,7 +178,7 @@ index 9de14c6..12975de 100644
 +            return 0
 +        }
 +        let key = QuotaPoolKey(subject:sid,family:slot == 0 ? "codex" : "subscription")
-+        for w in store.pools(of:sid).first(where:{ $0.id == key })?.windows ?? [] {
++        for w in pools.first(where:{ $0.id == key })?.windows ?? [] {
 +            guard policy.freshness(of:w,now:now) == .fresh,
 +                  let u = w.utilization(poolKind:.usageWindow,unlimited:false) else { continue }
 +            let i:Int
