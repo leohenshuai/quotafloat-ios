@@ -17,7 +17,7 @@ def layout(app,plugin,root,fixture=False):
     assert all(not p.is_symlink() for p in app.rglob('*'))
     if not fixture:
         assert mach(plugin) and mach(app/'Minis')
-        subprocess.run(['lipo','-verify_arch','arm64','arm64e',str(plugin)],check=True)
+        subprocess.run(['lipo',str(plugin),'-verify_arch','arm64','arm64e'],check=True)
         for p in [plugin,app]:subprocess.run(['codesign','--verify','--strict',str(p)],check=True)
     target=root/'var/jb'; dest=target/'Applications/QuotaOne.app'
     shutil.copytree(app,dest)
