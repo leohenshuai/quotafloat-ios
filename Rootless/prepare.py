@@ -11,6 +11,11 @@ def stage(root,fixture=False):
     if not fixture:
         assert subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()==REV
         assert not subprocess.check_output(['git','status','--porcelain','--untracked-files=no'],cwd=root)
+    # Xcode 26 cannot type-check iOS 27-only toolbar/fold APIs, even under #available.
+    # Preserve upstream's pre-27 behavior on the supported iOS 16 device.
+    if not fixture:
+        subprocess.run(['git','apply','--check',HERE/'sdk26.patch'],cwd=root,check=True)
+        subprocess.run(['git','apply',HERE/'sdk26.patch'],cwd=root,check=True)
     patch=HERE/'HUD/global.patch'
     subprocess.run(['git','apply','--check',patch],cwd=root,check=True)
     subprocess.run(['git','apply',patch],cwd=root,check=True)
