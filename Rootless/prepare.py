@@ -16,6 +16,8 @@ def stage(root,fixture=False):
     if not fixture:
         subprocess.run(['git','apply','--check',HERE/'sdk26.patch'],cwd=root,check=True)
         subprocess.run(['git','apply',HERE/'sdk26.patch'],cwd=root,check=True)
+    if (ios/'Providers/Quota/QuotaAdapters.swift').is_file() or not fixture:
+        subprocess.run(['git','apply',HERE/'zhipu.patch'],cwd=root,check=True)
     patch=HERE/'HUD/global.patch'
     subprocess.run(['git','apply','--check',patch],cwd=root,check=True)
     subprocess.run(['git','apply',patch],cwd=root,check=True)

@@ -1,0 +1,70 @@
+--- a/src/ios/Providers/Quota/QuotaModels.swift
++++ b/src/ios/Providers/Quota/QuotaModels.swift
+@@ -22,6 +22,7 @@
+ /// The upstream vendor a provider instance's quota comes from. Decided by
+ /// `QuotaVendorDetector` from provider type + credential + base URL host.
+ enum QuotaVendor: String, Codable, Sendable, CaseIterable {
++    case zhipuWallet
+     case deepSeek, moonshot, siliconFlow, openRouter
+     case codexSubscription, openAIPlatform
+     case claudeSubscription, anthropicPlatform
+--- a/src/ios/Providers/Quota/QuotaAdapters.swift
++++ b/src/ios/Providers/Quota/QuotaAdapters.swift
+@@ -81,6 +81,7 @@
+
+     static func vendor(forHost host: String) -> QuotaVendor? {
+         switch host {
++        case "open.bigmodel.cn": return .zhipuWallet
+         case "api.deepseek.com": return .deepSeek
+         case "api.moonshot.cn", "api.moonshot.ai": return .moonshot
+         case "api.siliconflow.cn", "api.siliconflow.com": return .siliconFlow
+@@ -297,6 +298,7 @@
+ enum QuotaAdapterRegistry {
+     static func adapter(for vendor: QuotaVendor) -> any ProviderQuotaAdapter {
+         switch vendor {
++        case .zhipuWallet: return QuotaOneZhipuWallet()
+         case .deepSeek: return DeepSeekQuotaAdapter()
+         case .moonshot: return MoonshotQuotaAdapter()
+         case .siliconFlow: return SiliconFlowQuotaAdapter()
+@@ -942,6 +944,7 @@
+                                         : "https://platform.moonshot.cn/console/account"
+         // Kept next to the quota windows: the top-up pack balance is only
+         // shown on the site.
++        case .zhipuWallet: raw = "https://open.bigmodel.cn/"
+         case .kimiCode: raw = "https://www.kimi.com/code"
+         case .openRouter: raw = "https://openrouter.ai/settings/credits"
+         case .xiaomiMiMo: raw = "https://platform.xiaomimimo.com/console/plan-manage"
+@@ -1609,3 +1612,33 @@
+         return snapshot(pool, kind: .openAIBilling, subjectId: subjectId, host: relayHost, now: now)
+     }
+ }
++
++// Quota One: BigModel prepaid wallet, not Coding Plan limits.
++private struct QuotaOneZhipuWallet: ProviderQuotaAdapter {
++    var vendor: QuotaVendor { .zhipuWallet }
++    var adapterId: String { "zhipu.prepaid" }
++    static let endpoint = "open.bigmodel.cn/api/biz/account/query-customer-account-report"
++    func capability(for d:QuotaInstanceDescriptor) -> QuotaCapability {
++        .activeQuery(source:.providerDashboardAPI,confidence:.observedClient)
++    }
++    func fetch(_ ctx:QuotaFetchContext) async throws -> QuotaFetchOutcome {
++        let endpoint = Self.endpoint
++        guard let u = URL(string:ctx.descriptor.customBaseURL ?? ""), u.host?.lowercased() == "open.bigmodel.cn", u.scheme?.lowercased() == "https", u.user == nil, u.password == nil, (u.port == nil || u.port == 443), !ctx.descriptor.isOAuth else {
++            throw QuotaFetchError(kind:.badResponse,detail:"Use an official BigModel HTTPS API key endpoint")
++        }
++        let r = try await ctx.transport.get(URL(string:"https://" + endpoint)!,bearer:ctx.credential)
++        if let e = QuotaHTTP.error(for:r,endpoint:endpoint,now:ctx.now) { throw e }
++        let obj = try QuotaHTTP.jsonObject(r.body,endpoint:endpoint)
++        let code = (obj["code"] as? NSNumber)?.intValue ?? Int(obj["code"] as? String ?? "") ?? -1
++        if [401,1000,1001,1002,1003,1004].contains(code) { throw QuotaFetchError(kind:.unauthorized,detail:"BigModel account authorization rejected",httpStatus:401) }
++        guard code == 200, obj["success"] as? Bool == true, let wallet = obj["data"] as? [String:Any],
++              let amount = QuotaDecimalParser.parse(wallet["availableBalance"]) else {
++            throw QuotaFetchError(kind:.unsupportedResponse,detail:"BigModel wallet unavailable, code \(code)")
++        }
++        let prov = QuotaProvenance(source:.providerDashboardAPI,confidence:.observedClient,adapterId:adapterId,endpoint:endpoint,relayHost:nil)
++        let key = QuotaPoolKey(subject:ctx.subjectId,family:"balance",qualifier:"CNY")
++        let pool = QuotaPool(id:key,subjectId:ctx.subjectId,kind:.prepaidBalance,unit:.currency(code:"CNY"),vendorLabel:"智谱 · 可用余额",amounts:QuotaAmounts(remaining:amount),windows:[],verdict:nil,unlimited:false,provenance:prov,observedAt:ctx.now)
++        let snap = UpstreamQuotaSnapshot(id:UUID(),subjectId:ctx.subjectId,provenance:prov,capturedAt:ctx.now,serverClockOffset:nil,plan:nil,pools:[pool],bindings:[QuotaPoolBinding(poolKey:key,target:.subject,evidence:.assumedSubjectWide)],accountAvailable:nil)
++        return QuotaFetchOutcome(snapshot:snap,isComplete:true)
++    }
++}

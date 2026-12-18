@@ -25,13 +25,23 @@ struct QuotaOneApp: App {
         NavigationStack {
             List {
                 Section {
+                    Button {
+                        Task { await hud.force(visible.map(\.id)) }
+                    } label: {
+                        HStack {
+                            Label("强制刷新全部",systemImage:"arrow.clockwise")
+                            Spacer()
+                            if hud.forcing { ProgressView() }
+                        }
+                    }.disabled(hud.forcing || visible.isEmpty)
+                    if !hud.resultText.isEmpty { Text(hud.resultText).font(.caption).foregroundColor(.secondary) }
                     NavigationLink { ProviderInstancesView() } label: { Label("添加与管理账号",systemImage:"person.crop.circle.badge.plus") }
                     ForEach(visible) { p in
                         Button { selection = QuotaSheetTarget(id:p.id) } label: {
                             HStack {
                                 VStack(alignment:.leading,spacing:4) {
                                     Text(p.label).foregroundColor(.primary)
-                                    Text(p.providerType.displayName).font(.caption2).foregroundColor(.secondary)
+                                    Text(vendorName(p)).font(.caption2).foregroundColor(.secondary)
                                 }; Spacer()
                                 if hud.chosen.values.contains(p.id) { Image(systemName:"pin.fill") }
                                 Text(summary(p)).font(.caption.monospacedDigit()).multilineTextAlignment(.trailing).lineLimit(4)
@@ -44,7 +54,7 @@ struct QuotaOneApp: App {
                     ForEach(visible) { p in
                         if case .pools(let sid) = store.display(for:p), GlobalQuotaPublisher.slot(sid.vendor) != nil {
                             Toggle(isOn:Binding(get:{ hud.chosen.values.contains(p.id) },set:{ hud.select(p.id,sid,$0) })) {
-                                Text(p.providerType.displayName + " · " + p.label)
+                                Text(vendorName(p) + " · " + p.label)
                             }
                         }
                     }
@@ -83,6 +93,10 @@ struct QuotaOneApp: App {
     }
     private func refreshVisible() {
         for p in visible { store.refreshIfDue(instanceId:p.id,reason:"quota-home") }
+    }
+    private func vendorName(_ p:ProviderInstance) -> String {
+        if URL(string:p.customBaseURL ?? "")?.host?.lowercased() == "open.bigmodel.cn" { return "智谱 AI" }
+        return p.providerType.displayName
     }
     private func summary(_ p:ProviderInstance) -> String {
         guard case .pools(let sid) = store.display(for:p) else { return "查看详情" }
