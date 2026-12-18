@@ -26,7 +26,8 @@ static NSString *QHName(int slot){
 @property(nonatomic,strong) UILabel *period,*resetText,*used,*caption;
 @property(nonatomic,strong) NSTimer *tick;
 @property(nonatomic) int token,lockToken,styleToken;
-@property(nonatomic) BOOL compact,hiddenByUser;
+@property(nonatomic) BOOL compact,hiddenByUser,resumePending;
+@property(nonatomic) NSUInteger wakeCycle;
 @property(nonatomic,strong) UILabel *heading;
 @property(nonatomic) BOOL dragging,rightEdge,manualDock;
 @property(nonatomic) CGPoint expandedOrigin;
@@ -157,9 +158,27 @@ static NSString *QHName(int slot){
         UIView *fill=track.subviews.firstObject;fill.backgroundColor=tint;fill.frame=CGRectMake(0,0,214*x*MAX(0,p)/100.0,4*y);fill.layer.cornerRadius=2*y;
     }
 }
+- (void)wakeCheck {
+    NSUInteger cycle=++self.wakeCycle;
+    [self render];
+    if(!self.resumePending || self.hiddenByUser)return;
+    for(NSNumber *delay in @[@250,@900,@2000]){
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,delay.longLongValue*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            if(self.wakeCycle==cycle && self.resumePending && !self.hiddenByUser)[self render];
+        });
+    }
+}
 - (void)render {
     uint64_t locked=1,word=0;
-    if(self.hiddenByUser || notify_get_state(self.lockToken,&locked)!=0 || locked || notify_get_state(self.token,&word)!=0 || !word || UIScreen.mainScreen.isCaptured){self.win.hidden=YES;return;}
+    if(self.hiddenByUser){self.resumePending=NO;self.win.hidden=YES;return;}
+    if(notify_get_state(self.lockToken,&locked)!=0 || locked || UIScreen.mainScreen.isCaptured){
+        if(self.win && !self.win.hidden && !self.resumePending)os_log(OS_LOG_DEFAULT,"QuotaHUD: privacy hide");
+        uint64_t selected=0;
+        self.resumePending=self.resumePending || (self.win && !self.win.hidden) || (notify_get_state(self.token,&selected)==0 && selected!=0);
+        self.dragging=NO; self.win.hidden=YES; return;
+    }
+    if(notify_get_state(self.token,&word)!=0){self.resumePending=self.win!=nil;self.win.hidden=YES;return;}
+    if(!word){self.resumePending=NO;self.win.hidden=YES;return;}
     uint64_t style=0;
     if(self.styleToken>=0)notify_get_state(self.styleToken,&style);
     int size=style&255,alpha=(style>>8)&255,color=(style>>16)&3,interval=(style>>24)&255,threshold=(style>>32)&255;
@@ -189,7 +208,14 @@ static NSString *QHName(int slot){
         }
         slots[count]=slot;pct[count]=val;periods[count]=period;times[count]=minutes;count++;
     }
-    if(!count){self.win.hidden=YES;return;}
+    if(!count){
+        if(self.resumePending)os_log(OS_LOG_DEFAULT,"QuotaHUD: waiting for fresh data");
+        self.resumePending=NO;self.win.hidden=YES;return;
+    }
+    if(self.resumePending){
+        os_log(OS_LOG_DEFAULT,"QuotaHUD: unlocked, restoring valid rows");
+        self.resumePending=NO; self.dragging=NO;
+    }
     int idx=(turn/2)%count,i=periods[idx],eta=times[idx],p=pct[idx];
     if(!self.win)[self makeWindow];
     if(!self.win)return;
@@ -260,7 +286,7 @@ static NSString *QHName(int slot){
 }
 - (void)start {
     int t=-1,l=-1;
-    if(notify_register_dispatch("com.apple.springboard.lockstate",&l,dispatch_get_main_queue(),^(int n){[self render];})!=0)return;
+    if(notify_register_dispatch("com.apple.springboard.lockstate",&l,dispatch_get_main_queue(),^(int n){[self wakeCheck];})!=0)return;
     self.lockToken=l;
     if(notify_register_dispatch(CHANNEL,&t,dispatch_get_main_queue(),^(int n){self.hiddenByUser=NO;[self render];})!=0){notify_cancel(l);return;}
     self.token=t;
@@ -271,8 +297,13 @@ static NSString *QHName(int slot){
     int style=-1;
     self.styleToken=-1;
     if(notify_register_dispatch(CHANNEL ".style",&style,dispatch_get_main_queue(),^(int n){[self render];})==0)self.styleToken=style;
-    self.tick=[NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer){if(!self.win.hidden)[self render];}];
-    [NSNotificationCenter.defaultCenter addObserverForName:UIScreenCapturedDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){[self render];}];
+    self.tick=[NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer){
+        if(self.hiddenByUser)return;
+        if(self.resumePending || (self.win && !self.win.hidden))[self render];
+    }];
+    for(NSNotificationName event in @[UIScreenCapturedDidChangeNotification,UIApplicationDidBecomeActiveNotification,UISceneDidActivateNotification]){
+        [NSNotificationCenter.defaultCenter addObserverForName:event object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){[self wakeCheck];}];
+    }
     os_log(OS_LOG_DEFAULT,"QuotaHUD: listener ready");[self render];
 }
 @end
