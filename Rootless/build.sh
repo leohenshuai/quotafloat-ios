@@ -30,7 +30,7 @@ for f in "$app"/Frameworks/*.framework "$app"/Frameworks/*.dylib; do
 done
 codesign -f -s - --timestamp=none --entitlements "$here/One.entitlements" "$app"
 for arch in arm64 arm64e; do
-  xcrun --sdk iphoneos clang -arch "$arch" -miphoneos-version-min=16.0 -fobjc-arc -fblocks -dynamiclib -O2 -framework Foundation -framework UIKit -framework QuartzCore -install_name /var/jb/Library/MobileSubstrate/DynamicLibraries/QuotaHUD.dylib "$here/HUD/QuotaHUD.m" -o "$work/$arch.dylib"
+  xcrun --sdk iphoneos clang -arch "$arch" -miphoneos-version-min=16.0 -fobjc-arc -fblocks -dynamiclib -O2 -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore -install_name /var/jb/Library/MobileSubstrate/DynamicLibraries/QuotaHUD.dylib "$here/HUD/QuotaHUD.m" -o "$work/$arch.dylib"
 done
 lipo -create "$work/arm64.dylib" "$work/arm64e.dylib" -output "$work/QuotaHUD.dylib"
 codesign -f -s - --timestamp=none "$work/QuotaHUD.dylib"
