@@ -35,7 +35,9 @@ struct QuotaOneApp: App {
                         }
                     }.disabled(hud.forcing || visible.isEmpty)
                     if !hud.resultText.isEmpty { Text(hud.resultText).font(.caption).foregroundColor(.secondary) }
-                    NavigationLink { ProviderInstancesView() } label: { Label("添加与管理账号",systemImage:"person.crop.circle.badge.plus") }
+                    OneProviderTools(config:config)
+                    NavigationLink { ProviderInstancesView() } label: { Label("添加与管理账号",systemImage:"person.crop.circle.badge.plus") }.disabled(!config.oneReady)
+                    if visible.isEmpty && !config.instances.isEmpty { Text("供应商已停用，请在账号管理中启用。") }
                     ForEach(visible) { p in
                         Button { selection = QuotaSheetTarget(id:p.id) } label: {
                             HStack {

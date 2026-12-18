@@ -15,11 +15,8 @@
 static NSString *QHName(int slot){
     return @[@"OpenAI",@"Claude",@"Kimi Code",@"DeepSeek",@"Moonshot",@"硅基流动",@"OpenRouter",@"智谱 AI"][slot];
 }
-@interface QHPanel:NSObject <UIGestureRecognizerDelegate>
+@interface QHPanel:NSObject
 { int _slots[8]; }
-@property(nonatomic,strong) UIButton *refreshButton;
-@property(nonatomic) int replyToken;
-@property(nonatomic) NSUInteger replyGeneration;
 @property(nonatomic,strong) UIView *stack;
 @property(nonatomic,strong) NSMutableArray<UILabel *> *lines;
 @property(nonatomic,strong) NSMutableArray<UIView *> *meters;
@@ -82,26 +79,6 @@ static NSString *QHName(int slot){
     if(g.state!=UIGestureRecognizerStateBegan)return;
     self.compact=NO;self.manualDock=NO;self.hiddenByUser=YES;self.win.hidden=YES;notify_post(CHANNEL ".close");
 }
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
-    return ![touch.view isDescendantOfView:self.refreshButton];
-}
-- (void)refreshState:(int)state {
-    if(state<0||state>7)return;
-    NSArray *titles=@[@"强制刷新",@"刷新中…",@"刷新成功",@"请稍后再试 · 限频",@"刷新失败 · 请查看主程序",@"部分已刷新",@"已请求刷新…",@"未收到回复 · 请打开余量窗"];
-    NSUInteger generation=++self.replyGeneration;
-    self.refreshButton.enabled=state!=1&&state!=6;
-    [self.refreshButton setTitle:titles[state] forState:UIControlStateNormal];
-    self.lastTouch=NSProcessInfo.processInfo.systemUptime;
-    if(state==0)return;
-    int seconds=state==6?5:(state==1?30:4);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)seconds*NSEC_PER_SEC),dispatch_get_main_queue(),^{
-        if(generation==self.replyGeneration)[self refreshState:(state==6||state==1)?7:0];
-    });
-}
-- (void)forceRefresh {
-    [self refreshState:6];
-    if(notify_post(CHANNEL ".refresh")!=0)[self refreshState:4];
-}
 - (void)makeWindow {
     for(UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if(![scene isKindOfClass:UIWindowScene.class] || ((UIWindowScene *)scene).screen != UIScreen.mainScreen)continue;
@@ -147,15 +124,6 @@ static NSString *QHName(int slot){
     [v addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)]];
     [v addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tap:)]];
     [v addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(close:)]];
-    self.refreshButton=[UIButton buttonWithType:UIButtonTypeSystem];
-    self.refreshButton.tintColor=UIColor.systemMintColor;
-    self.refreshButton.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-    self.refreshButton.titleLabel.adjustsFontSizeToFitWidth=YES;
-    self.refreshButton.backgroundColor=[UIColor colorWithWhite:1 alpha:.055];
-    [self.refreshButton setImage:[UIImage systemImageNamed:@"arrow.clockwise"] forState:UIControlStateNormal];
-    [self.refreshButton addTarget:self action:@selector(forceRefresh) forControlEvents:UIControlEventTouchUpInside];
-    [v addSubview:self.refreshButton];[self refreshState:0];
-    for(UIGestureRecognizer *g in v.gestureRecognizers)g.delegate=self;
     os_log(OS_LOG_DEFAULT,"QuotaHUD: window created");
 }
 - (void)rows:(int)count slots:(int *)slots values:(int *)values periods:(int *)periods times:(int *)times balances:(NSString * __strong *)money color:(int)color threshold:(int)threshold width:(CGFloat)width height:(CGFloat)height {
@@ -235,7 +203,7 @@ static NSString *QHName(int slot){
     }
     self.edge=edge;self.idle=idle;
     if(self.dragging)return;
-    if(self.refreshButton.enabled&&idle>0&&uptime-self.lastTouch>=idle)[self dock:NO];
+    if(idle>0&&uptime-self.lastTouch>=idle)[self dock:NO];
     BOOL right=edge==2||(edge!=1&&self.rightEdge);
     CGFloat scale=size/100.0;
     CGRect box=[self screenBox];
@@ -244,11 +212,7 @@ static NSString *QHName(int slot){
     BOOL stacked=!self.compact && count>1;
     if(stacked){width=MIN(CGRectGetWidth(box)-6,242*scale);height=MIN(CGRectGetHeight(box)-84,scale*(12+count*61));}
     self.win.alpha=alpha/100.0;
-    CGFloat footer=self.compact?0:38;
-    height=MIN(height,CGRectGetHeight(box)-84-footer);
-    CGRect frame=CGRectMake(self.expandedOrigin.x,self.expandedOrigin.y,width,height+footer);
-    self.refreshButton.hidden=self.compact;
-    self.refreshButton.frame=CGRectMake(0,height,width,footer);
+    CGRect frame=CGRectMake(self.expandedOrigin.x,self.expandedOrigin.y,width,height);
     if(self.compact)frame.origin.x=right?CGRectGetWidth(box)-width:0;
     self.win.frame=frame;[self clamp];
     self.win.layer.maskedCorners=!self.compact? (kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner|kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner) : (right?(kCALayerMinXMinYCorner|kCALayerMinXMaxYCorner):(kCALayerMaxXMinYCorner|kCALayerMaxXMaxYCorner));
@@ -300,11 +264,6 @@ static NSString *QHName(int slot){
     self.lockToken=l;
     if(notify_register_dispatch(CHANNEL,&t,dispatch_get_main_queue(),^(int n){self.hiddenByUser=NO;[self render];})!=0){notify_cancel(l);return;}
     self.token=t;
-    int reply=-1;
-    if(notify_register_dispatch(CHANNEL ".reply",&reply,dispatch_get_main_queue(),^(int n){
-        uint64_t value=0;
-        if(self.win&&!self.win.hidden&&notify_get_state(n,&value)==0&&value>=1&&value<=5)[self refreshState:(int)value];
-    })==0)self.replyToken=reply;
     for(int i=0;i<8;i++){
         NSString *name=[NSString stringWithFormat:@"%s.row.%d",CHANNEL,i];
         if(notify_register_check(name.UTF8String,&_slots[i])!=0)_slots[i]=-1;

@@ -25,9 +25,21 @@ def stage(root,fixture=False):
     marker='@main\nstruct MinisApp: App'
     assert source.count(marker)==1
     main.write_text(source.replace(marker,'// Quota One, 2026-12-17: original scene retained but not launched.\nstruct MinisApp: App'))
+    picker=ios/'Views/Providers/ProviderInstancesView.swift'
+    if picker.is_file() or not fixture:
+        original=picker.read_text()
+        start=original.index('                guard url.startAccessingSecurityScopedResource() else {')
+        end=original.index('                guard let data = try? Data(contentsOf: url)',start)
+        picker.write_text(original[:start]+'''                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+'''+original[end:])
+    provider=ios/'Providers/ProviderConfigStore.swift'
+    if provider.is_file() or not fixture:
+        subprocess.run(['git','apply',HERE/'provider-retention.patch'],cwd=root,check=True)
+        provider.write_text(provider.read_text()+'\n'+(HERE/'DirectoryBackup.swift').read_text())
     sheet=ios/'Views/Providers/QuotaDetailSheet.swift'
     assert 'GlobalQuotaPublisher' in sheet.read_text() and 'MinisQuotaRenderer' not in sheet.read_text()
-    sheet.write_text(sheet.read_text()+'\n'+(HERE/'Home.swift').read_text())
+    sheet.write_text(sheet.read_text()+'\n'+(HERE/'Home.swift').read_text()+'\n'+(HERE/'ProviderTools.swift').read_text())
     header=ios/'MinisApp-Bridging-Header.h'
     assert header.is_file();header.write_text(header.read_text()+'\n#import <notify.h>\n')
     for path in ios.rglob('*'):

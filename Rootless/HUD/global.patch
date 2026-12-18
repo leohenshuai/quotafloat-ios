@@ -14,7 +14,7 @@ index 9de14c6..12975de 100644
                          ForEach(quota.pools(of: sid)) { pool in
                              poolSection(pool)
                          }
-@@ -247,3 +252,209 @@ struct QuotaDetailSheet: View {
+@@ -247,3 +252,192 @@ struct QuotaDetailSheet: View {
          }
      }
  }
@@ -46,22 +46,15 @@ index 9de14c6..12975de 100644
 +
 +    @Published private(set) var forcing = false
 +    @Published private(set) var resultText = ""
-+    private var requestToken:Int32 = -1
-+    private var replyToken:Int32 = -1
-+    private func reply(_ value:UInt64) {
-+        guard replyToken >= 0 else { return }
-+        if notify_set_state(replyToken,value) == 0 { notify_post(channel+".reply") }
-+    }
-+    func force(_ ids:[String], hud:Bool = false) async {
-+        guard !forcing else { if hud { reply(1) }; return }
-+        guard !ids.isEmpty else { if hud { reply(4) }; return }
-+        forcing = true; resultText = "正在向服务商查询…"; reply(1)
++    func force(_ ids:[String]) async {
++        guard !forcing else { return }
++        guard !ids.isEmpty else { return }
++        forcing = true; resultText = "正在向服务商查询…"
 +        defer { forcing = false }
 +        var ok = 0, held = 0, failed = 0
 +        for id in Set(ids) {
-+            if hud && !chosen.values.contains(id) { continue }
 +            guard ProviderConfigStore.shared.instance(for:id)?.isEnabled == true else { continue }
-+            let result = await QuotaStore.shared.refresh(instanceId:id,forced:true,reason:hud ? "hud-button" : "quota-home-button")
++            let result = await QuotaStore.shared.refresh(instanceId:id,forced:true,reason:"quota-home-button")
 +            switch result {
 +            case .refreshed: ok += 1
 +            case .blocked: held += 1
@@ -70,7 +63,6 @@ index 9de14c6..12975de 100644
 +        }
 +        send()
 +        resultText = "成功 \(ok) · 限频或等待 \(held) · 失败或不支持 \(failed)"
-+        reply(failed > 0 ? (ok > 0 ? 5 : 4) : (held > 0 ? (ok > 0 ? 5 : 3) : (ok > 0 ? 2 : 4)))
 +    }
 +    private var watch: AnyCancellable?
 +    private var styleToken:Int32 = -1
@@ -121,13 +113,6 @@ index 9de14c6..12975de 100644
 +        guard notify_register_dispatch(channel+".close",&dismissToken,.main,{ _ in
 +            Task { @MainActor in GlobalQuotaPublisher.shared.stop() }
 +        }) == 0 else { stop(); status = "无法注册关闭通知"; return }
-+        guard notify_register_check(channel+".reply",&replyToken) == 0,
-+              notify_register_dispatch(channel+".refresh",&requestToken,.main,{ _ in
-+                  Task { @MainActor in
-+                      let h = GlobalQuotaPublisher.shared
-+                      await h.force(Array(h.chosen.values),hud:true)
-+                  }
-+              }) == 0 else { stop(); status = "刷新通道不可用"; return }
 +        publishStyle()
 +        watch = QuotaStore.shared.$revision.receive(on:DispatchQueue.main).sink { [weak self] _ in
 +            Task { @MainActor in self?.send() }
@@ -144,8 +129,6 @@ index 9de14c6..12975de 100644
 +        }
 +    }
 +    func stop() {
-+        if requestToken >= 0 { notify_cancel(requestToken); requestToken = -1 }
-+        if replyToken >= 0 { notify_cancel(replyToken); replyToken = -1 }
 +        watch = nil; clock?.invalidate(); clock = nil
 +        if token >= 0 { notify_set_state(token,0); notify_post(channel); notify_cancel(token); token = -1 }
 +        if dismissToken >= 0 { notify_cancel(dismissToken); dismissToken = -1 }
