@@ -140,7 +140,7 @@ static NSString *QHName(int slot){
         if(r>=count)continue;
         CGFloat top=(6+61*r)*y;
         int p=values[r],eta=times[r];
-        UIColor *tint=_old[slots[r]]?UIColor.systemGray:(p>=0&&p<=threshold?UIColor.systemOrangeColor:base);
+        UIColor *tint=_old[slots[r]]?UIColor.systemGrayColor:(p>=0&&p<=threshold?UIColor.systemOrangeColor:base);
         name.frame=CGRectMake(14*x,top+3*y,91*x,20*y);
         detail.frame=CGRectMake(106*x,top+3*y,122*x,20*y);
         spent.frame=CGRectMake(14*x,top+23*y,84*x,21*y);
@@ -254,7 +254,7 @@ static NSString *QHName(int slot){
     }
     CGFloat k=width/(mini?52:224);
     UIColor *accent=p>=0&&p<=threshold?UIColor.systemOrangeColor:@[[UIColor colorWithRed:.39 green:.89 blue:.77 alpha:1],UIColor.systemBlueColor,UIColor.systemPurpleColor,UIColor.systemPinkColor][color];
-    if(_old[slots[idx]])accent=UIColor.systemGray;
+    if(_old[slots[idx]])accent=UIColor.systemGrayColor;
     self.win.layer.cornerRadius=(mini?15:19)*k;
     self.dot.hidden=self.period.hidden=self.resetText.hidden=self.used.hidden=self.caption.hidden=mini;
     self.dot.backgroundColor=self.fill.backgroundColor=self.caption.textColor=accent;
