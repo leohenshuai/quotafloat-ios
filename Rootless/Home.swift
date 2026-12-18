@@ -19,6 +19,8 @@ struct QuotaOneApp: App {
     @AppStorage("qh.refresh") var refresh = 10
     @AppStorage("qh.dockSeconds") var dockSeconds = 10
     @AppStorage("qh.dockEdge") var dockEdge = 0
+    @AppStorage("qh.dockAll") var dockAll = false
+    @AppStorage("qh.fixed") var fixed = false
     @AppStorage("qh.threshold") var threshold = 10
     private var visible:[ProviderInstance] { config.instances.filter { $0.isEnabled } }
     var body: some View {
@@ -86,6 +88,9 @@ struct QuotaOneApp: App {
                     Picker("贴边位置",selection:$dockEdge) {
                         Text("就近").tag(0); Text("左侧").tag(1); Text("右侧").tag(2)
                     }.pickerStyle(.segmented)
+                    Toggle("贴边同时显示全部厂商",isOn:$dockAll)
+                    Toggle("锁定悬浮窗",isOn:$fixed)
+                    if fixed { Text("已锁定：触摸、拖动、长按和空闲收起均停用。返回此处解锁，额度仍刷新。") .font(.caption).foregroundColor(.secondary) }
                     Picker("周期及贴边轮换",selection:$interval) { ForEach([3,5,10,15,30],id:\.self) { i in Text("\(i) 秒").tag(i) } }
                     Picker("检查刷新",selection:$refresh) { ForEach([5,10,15,30],id:\.self) { i in Text("\(i) 分钟").tag(i) } }
                     Text("拖动定位 · 轻点贴边或展开 · 长按关闭。仅操作浮窗会重置空闲计时。进度条表示剩余比例。后台服务关闭或不可用时，应用挂起会停止查询。后台开启时，15 分钟以上显示“旧”，超过 1 小时或已重置不显示；关闭时 15 分钟隐藏。实际请求受服务商限频和原生额度策略约束。") .font(.footnote).foregroundColor(.secondary)
@@ -101,11 +106,11 @@ struct QuotaOneApp: App {
             .onReceive(Timer.publish(every:30,on:.main,in:.common).autoconnect()) { _ in
                 if phase == .active && background.enabled { background.phase(true) }
             }
-            .onChange(of:[size,alpha,color,interval,threshold,refresh,dockSeconds,dockEdge]) { _ in sendStyle() }
+            .onChange(of:[size,alpha,color,interval,threshold,refresh,dockSeconds,dockEdge,dockAll ? 1 : 0,fixed ? 1 : 0]) { _ in sendStyle() }
         }.tint(.mint).preferredColorScheme(.dark)
     }
     private func sendStyle() {
-        hud.configure(size:size,alpha:alpha,color:color,interval:interval,threshold:threshold,refresh:refresh,dockSeconds:dockSeconds,dockEdge:dockEdge)
+        hud.configure(size:size,alpha:alpha,color:color,interval:interval,threshold:threshold,refresh:refresh,dockSeconds:dockSeconds,dockEdge:dockEdge,dockAll:dockAll,fixed:fixed)
         if !hud.chosen.isEmpty { background.sync(hud) }
     }
     private func refreshVisible() {

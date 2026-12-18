@@ -4,11 +4,12 @@
 #import "QuotaWire.h"
 #define CHANNEL "com.leohenshuai.quota.hud.v2"
 @interface QHWindow:UIWindow
+@property(nonatomic) BOOL touchLocked;
 @end
 @implementation QHWindow
 - (BOOL)canBecomeKeyWindow { return NO; }
 - (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
-    if(!CGRectContainsPoint(self.bounds,p))return nil;
+    if(self.touchLocked || !CGRectContainsPoint(self.bounds,p))return nil;
     return [super hitTest:p withEvent:e];
 }
 @end
@@ -29,7 +30,7 @@ static NSString *QHName(int slot){
 @property(nonatomic) BOOL compact,hiddenByUser,resumePending;
 @property(nonatomic) NSUInteger wakeCycle;
 @property(nonatomic,strong) UILabel *heading;
-@property(nonatomic) BOOL dragging,rightEdge,manualDock;
+@property(nonatomic) BOOL dragging,rightEdge,manualDock,fixed;
 @property(nonatomic) CGPoint expandedOrigin;
 @property(nonatomic) NSTimeInterval lastTouch;
 @property(nonatomic) int edge,idle;
@@ -57,6 +58,7 @@ static NSString *QHName(int slot){
     self.manualDock=manual;self.compact=YES;
 }
 - (void)pan:(UIPanGestureRecognizer *)g {
+    if(self.fixed)return;
     self.lastTouch=NSProcessInfo.processInfo.systemUptime;
     self.dragging=YES;
     CGPoint p=[g translationInView:nil]; self.win.center=CGPointMake(self.win.center.x+p.x,self.win.center.y+p.y);
@@ -72,11 +74,13 @@ static NSString *QHName(int slot){
     }
 }
 - (void)tap:(UITapGestureRecognizer *)g {
+    if(self.fixed)return;
     self.lastTouch=NSProcessInfo.processInfo.systemUptime;
     if(self.compact){self.compact=NO;self.manualDock=NO;}else [self dock:YES];
     [self render];
 }
 - (void)close:(UILongPressGestureRecognizer *)g {
+    if(self.fixed)return;
     if(g.state!=UIGestureRecognizerStateBegan)return;
     self.compact=NO;self.manualDock=NO;self.hiddenByUser=YES;self.win.hidden=YES;notify_post(CHANNEL ".close");
 }
@@ -141,6 +145,7 @@ static NSString *QHName(int slot){
         CGFloat top=(6+61*r)*y;
         int p=values[r],eta=times[r];
         UIColor *tint=_old[slots[r]]?UIColor.systemGrayColor:(p>=0&&p<=threshold?UIColor.systemOrangeColor:base);
+        name.textAlignment=NSTextAlignmentLeft;remain.textAlignment=NSTextAlignmentRight;
         name.frame=CGRectMake(14*x,top+3*y,91*x,20*y);
         detail.frame=CGRectMake(106*x,top+3*y,122*x,20*y);
         spent.frame=CGRectMake(14*x,top+23*y,84*x,21*y);
@@ -156,6 +161,29 @@ static NSString *QHName(int slot){
         remain.text=money[r]?:[NSString stringWithFormat:@"剩余 %d%%",p];
         track.hidden=money[r]!=nil;track.frame=CGRectMake(14*x,top+49*y,214*x,4*y);track.layer.cornerRadius=2*y;
         UIView *fill=track.subviews.firstObject;fill.backgroundColor=tint;fill.frame=CGRectMake(0,0,214*x*MAX(0,p)/100.0,4*y);fill.layer.cornerRadius=2*y;
+    }
+}
+- (void)dockRows:(int)count slots:(int *)slots values:(int *)values periods:(int *)periods balances:(NSString * __strong *)money color:(int)color threshold:(int)threshold width:(CGFloat)width height:(CGFloat)height {
+    self.stack.frame=CGRectMake(0,0,width,height);
+    CGFloat rowH=height/count,k=MIN(width/86.0,rowH/42.0);
+    UIColor *base=@[[UIColor colorWithRed:.39 green:.89 blue:.77 alpha:1],UIColor.systemBlueColor,UIColor.systemPurpleColor,UIColor.systemPinkColor][color];
+    self.win.layer.cornerRadius=14*k;
+    for(int r=0;r<8;r++){
+        UILabel *name=self.lines[r*4],*detail=self.lines[r*4+1],*spent=self.lines[r*4+2],*remain=self.lines[r*4+3];
+        UIView *track=self.meters[r];
+        detail.hidden=spent.hidden=YES;name.hidden=remain.hidden=track.hidden=r>=count;
+        if(r>=count)continue;
+        CGFloat top=r*rowH,pad=7*k;
+        int p=values[r];UIColor *tint=_old[slots[r]]?UIColor.systemGrayColor:(p>=0&&p<=threshold?UIColor.systemOrangeColor:base);
+        name.textAlignment=remain.textAlignment=NSTextAlignmentCenter;
+        name.font=[UIFont systemFontOfSize:11*k weight:UIFontWeightSemibold];name.textColor=[UIColor colorWithWhite:.85 alpha:1];
+        remain.font=[UIFont monospacedDigitSystemFontOfSize:13*k weight:UIFontWeightBold];remain.textColor=tint;
+        name.frame=CGRectMake(pad,top+2*k,width-2*pad,16*k);
+        remain.frame=CGRectMake(pad,top+17*k,width-2*pad,18*k);
+        name.text=_old[slots[r]]?[QHName(slots[r]) stringByAppendingString:@" · 旧"]:QHName(slots[r]);
+        remain.text=money[r]?:[NSString stringWithFormat:@"%@ %d%%",periods[r]?@"周":@"5h",p];
+        track.hidden=money[r]!=nil;track.frame=CGRectMake(pad,top+36*k,width-2*pad,3*k);track.layer.cornerRadius=1.5*k;
+        UIView *fill=track.subviews.firstObject;fill.backgroundColor=tint;fill.frame=CGRectMake(0,0,(width-2*pad)*MAX(0,p)/100.0,3*k);fill.layer.cornerRadius=1.5*k;
     }
 }
 - (void)wakeCheck {
@@ -226,19 +254,28 @@ static NSString *QHName(int slot){
     int idle=(style&(1ULL<<50))?((style>>40)&255):10;
     int edge=(style>>48)&3;
     if(idle>60)idle=10;
-    if(self.idle!=idle||self.win.hidden){
+    BOOL fixed=(style&(1ULL<<56))!=0;
+    if(self.fixed!=fixed){
+        self.dragging=NO;self.lastTouch=uptime;
+        self.fixed=fixed;
+    }
+    self.win.touchLocked=fixed;
+    self.win.userInteractionEnabled=!fixed;
+    if(!fixed&&(self.idle!=idle||self.win.hidden)){
         self.lastTouch=uptime;
         if(!self.manualDock)self.compact=NO;
     }
     self.edge=edge;self.idle=idle;
     if(self.dragging)return;
-    if(idle>0&&uptime-self.lastTouch>=idle)[self dock:NO];
+    if(!fixed&&idle>0&&uptime-self.lastTouch>=idle)[self dock:NO];
     BOOL right=edge==2||(edge!=1&&self.rightEdge);
     CGFloat scale=size/100.0;
     CGRect box=[self screenBox];
     CGFloat width=self.compact?MAX(44,52*scale):MIN(CGRectGetWidth(box)-6,224*scale);
     CGFloat height=self.compact?MAX(48,56*scale):90*scale;
     BOOL stacked=!self.compact && count>1;
+    BOOL dockAll=self.compact&&count>1&&(style&(1ULL<<55));
+    if(dockAll){width=MAX(66,86*scale);height=MIN(CGRectGetHeight(box)-84,count*42*scale);}
     if(stacked){width=MIN(CGRectGetWidth(box)-6,242*scale);height=MIN(CGRectGetHeight(box)-84,scale*(12+count*61));}
     self.win.alpha=alpha/100.0;
     CGRect frame=CGRectMake(self.expandedOrigin.x,self.expandedOrigin.y,width,height);
@@ -246,8 +283,9 @@ static NSString *QHName(int slot){
     self.win.frame=frame;[self clamp];
     self.win.layer.maskedCorners=!self.compact? (kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner|kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner) : (right?(kCALayerMinXMinYCorner|kCALayerMinXMaxYCorner):(kCALayerMaxXMinYCorner|kCALayerMaxXMaxYCorner));
     BOOL mini=self.compact;
-    for(UIView *field in @[self.heading,self.label,self.dot,self.period,self.resetText,self.caption,self.used,self.track])field.hidden=stacked;
-    self.stack.hidden=!stacked;
+    for(UIView *field in @[self.heading,self.label,self.dot,self.period,self.resetText,self.caption,self.used,self.track])field.hidden=stacked||dockAll;
+    self.stack.hidden=!(stacked||dockAll);
+    if(dockAll){[self dockRows:count slots:slots values:pct periods:periods balances:money color:color threshold:threshold width:width height:height];self.win.hidden=NO;return;}
     if(stacked){
         [self rows:count slots:slots values:pct periods:periods times:times balances:money color:color threshold:threshold width:width height:height];
         self.win.hidden=NO;return;
