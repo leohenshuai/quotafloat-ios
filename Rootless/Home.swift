@@ -33,15 +33,24 @@ struct QuotaOneApp: App {
                                     Text(p.label).foregroundColor(.primary)
                                     Text(p.providerType.displayName).font(.caption2).foregroundColor(.secondary)
                                 }; Spacer()
-                                if hud.instance == p.id { Image(systemName:"pin.fill") }
+                                if hud.chosen.values.contains(p.id) { Image(systemName:"pin.fill") }
                                 Text(summary(p)).font(.caption.monospacedDigit()).multilineTextAlignment(.trailing).lineLimit(4)
                                 Image(systemName:"chevron.right").font(.caption)
                             }
                         }
                     }
-                } header: { Text("我的套餐") } footer: { Text("点账号查看额度，在 ChatGPT 套餐详情中打开全局悬浮窗。切换账号时只显示最后选择的一个。") }
+                } header: { Text("我的套餐") } footer: { Text("点账号查看额度，在下方勾选要同时显示的平台。") }
+                Section {
+                    ForEach(visible) { p in
+                        if case .pools(let sid) = store.display(for:p), GlobalQuotaPublisher.slot(sid.vendor) != nil {
+                            Toggle(isOn:Binding(get:{ hud.chosen.values.contains(p.id) },set:{ hud.select(p.id,sid,$0) })) {
+                                Text(p.providerType.displayName + " · " + p.label)
+                            }
+                        }
+                    }
+                } header: { Text("悬浮显示 · 已选 \(hud.chosen.count) 家") } footer: { Text("同时显示不同厂商。同厂商切换账号只替换该行。订阅显示已用和剩余，钱包仅显示首个可用币种余额。数据由本机通知传递，其他本机进程可能读取。") }
                 Section("桌面悬浮窗") {
-                    if hud.instance != nil { Button("关闭悬浮窗",role:.destructive) { hud.stop() } }
+                    if !hud.chosen.isEmpty { Button("关闭悬浮窗",role:.destructive) { hud.stop() } }
                     if !hud.status.isEmpty { Text(hud.status).font(.caption) }
                     Stepper("窗口大小  \(size)%",value:$size,in:75...135,step:5)
                     Stepper("不透明度  \(alpha)%",value:$alpha,in:40...100,step:5)
@@ -56,7 +65,7 @@ struct QuotaOneApp: App {
                     Picker("贴边位置",selection:$dockEdge) {
                         Text("就近").tag(0); Text("左侧").tag(1); Text("右侧").tag(2)
                     }.pickerStyle(.segmented)
-                    Picker("轮换间隔",selection:$interval) { ForEach([3,5,10,15,30],id:\.self) { i in Text("\(i) 秒").tag(i) } }
+                    Picker("周期及贴边轮换",selection:$interval) { ForEach([3,5,10,15,30],id:\.self) { i in Text("\(i) 秒").tag(i) } }
                     Picker("检查刷新",selection:$refresh) { ForEach([5,10,15,30],id:\.self) { i in Text("\(i) 分钟").tag(i) } }
                     Text("拖动定位 · 轻点贴边或展开 · 长按关闭。仅操作浮窗会重置空闲计时。进度条表示剩余比例。系统暂停应用时不保证刷新，超过 15 分钟的读数隐藏。实际请求受服务商限频和原生额度策略约束。") .font(.footnote).foregroundColor(.secondary)
                 }

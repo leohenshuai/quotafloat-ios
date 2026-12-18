@@ -2,7 +2,7 @@
 #import <notify.h>
 #import <os/log.h>
 #import "QuotaWire.h"
-#define CHANNEL "com.leohenshuai.quota.hud.v1"
+#define CHANNEL "com.leohenshuai.quota.hud.v2"
 @interface QHWindow:UIWindow
 @end
 @implementation QHWindow
@@ -12,7 +12,14 @@
     return [super hitTest:p withEvent:e];
 }
 @end
+static NSString *QHName(int slot){
+    return @[@"OpenAI",@"Claude",@"Kimi Code",@"DeepSeek",@"Moonshot",@"硅基流动",@"OpenRouter"][slot];
+}
 @interface QHPanel:NSObject
+{ int _slots[7]; }
+@property(nonatomic,strong) UIView *stack;
+@property(nonatomic,strong) NSMutableArray<UILabel *> *lines;
+@property(nonatomic,strong) NSMutableArray<UIView *> *meters;
 @property(nonatomic,strong) QHWindow *win;
 @property(nonatomic,strong) UILabel *label;
 @property(nonatomic,strong) UIView *track,*fill,*dot;
@@ -102,11 +109,53 @@
     self.dot=[UIView new];self.track=[UIView new];self.fill=[UIView new];
     self.track.backgroundColor=[UIColor colorWithWhite:1 alpha:.15];
     [v addSubview:self.dot];[v addSubview:self.track];[self.track addSubview:self.fill];
+    self.stack=[UIView new];self.stack.userInteractionEnabled=NO;[v addSubview:self.stack];
+    self.lines=[NSMutableArray array];self.meters=[NSMutableArray array];
+    for(int row=0;row<7;row++){
+        for(int col=0;col<4;col++){
+            UILabel *l=[UILabel new];l.adjustsFontSizeToFitWidth=YES;l.minimumScaleFactor=.55;
+            l.textAlignment=(col%2)?NSTextAlignmentRight:NSTextAlignmentLeft;
+            [self.stack addSubview:l];[self.lines addObject:l];
+        }
+        UIView *track=[UIView new];track.backgroundColor=[UIColor colorWithWhite:1 alpha:.15];
+        [track addSubview:[UIView new]];[self.stack addSubview:track];[self.meters addObject:track];
+    }
     self.win.layer.cornerCurve=kCACornerCurveContinuous;
     [v addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)]];
     [v addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tap:)]];
     [v addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(close:)]];
     os_log(OS_LOG_DEFAULT,"QuotaHUD: window created");
+}
+- (void)rows:(int)count slots:(int *)slots values:(int *)values periods:(int *)periods times:(int *)times balances:(NSString * __strong *)money color:(int)color threshold:(int)threshold width:(CGFloat)width height:(CGFloat)height {
+    self.stack.frame=CGRectMake(0,0,width,height);
+    CGFloat x=width/242.0,y=height/(12+61*count),k=MIN(x,y);
+    self.win.layer.cornerRadius=18*x;
+    UIColor *base=@[[UIColor colorWithRed:.39 green:.89 blue:.77 alpha:1],UIColor.systemBlueColor,UIColor.systemPurpleColor,UIColor.systemPinkColor][color];
+    UIColor *muted=[UIColor colorWithWhite:.78 alpha:1];
+    for(int r=0;r<7;r++){
+        UILabel *name=self.lines[r*4],*detail=self.lines[r*4+1],*spent=self.lines[r*4+2],*remain=self.lines[r*4+3];
+        UIView *track=self.meters[r];
+        name.hidden=detail.hidden=spent.hidden=remain.hidden=track.hidden=r>=count;
+        if(r>=count)continue;
+        CGFloat top=(6+61*r)*y;
+        int p=values[r],eta=times[r];
+        UIColor *tint=p>=0&&p<=threshold?UIColor.systemOrangeColor:base;
+        name.frame=CGRectMake(14*x,top+3*y,91*x,20*y);
+        detail.frame=CGRectMake(106*x,top+3*y,122*x,20*y);
+        spent.frame=CGRectMake(14*x,top+23*y,84*x,21*y);
+        remain.frame=CGRectMake(99*x,top+22*y,129*x,22*y);
+        name.font=[UIFont systemFontOfSize:14*k weight:UIFontWeightBold];
+        detail.font=[UIFont systemFontOfSize:11*k];spent.font=[UIFont monospacedDigitSystemFontOfSize:12*k weight:UIFontWeightRegular];
+        remain.font=[UIFont monospacedDigitSystemFontOfSize:15*k weight:UIFontWeightBold];
+        name.textColor=UIColor.whiteColor;detail.textColor=spent.textColor=muted;remain.textColor=tint;
+        name.text=QHName(slots[r]);
+        NSString *reset=eta<0?@"":(eta>=1440?[NSString stringWithFormat:@" · %d天%d时后重置",eta/1440,eta%1440/60]:[NSString stringWithFormat:@" · %d时%d分后重置",eta/60,eta%60]);
+        detail.text=money[r]?@"账户余额":[(periods[r]?@"每周":@"5h") stringByAppendingString:reset];
+        spent.text=money[r]?@"可用余额":[NSString stringWithFormat:@"已用 %d%%",100-p];
+        remain.text=money[r]?:[NSString stringWithFormat:@"剩余 %d%%",p];
+        track.hidden=money[r]!=nil;track.frame=CGRectMake(14*x,top+49*y,214*x,4*y);track.layer.cornerRadius=2*y;
+        UIView *fill=track.subviews.firstObject;fill.backgroundColor=tint;fill.frame=CGRectMake(0,0,214*x*MAX(0,p)/100.0,4*y);fill.layer.cornerRadius=2*y;
+    }
 }
 - (void)render {
     uint64_t locked=1,word=0;
@@ -118,11 +167,30 @@
     if(alpha<40||alpha>100)alpha=90;
     if(interval<3||interval>30)interval=5;
     if(!style||threshold>50)threshold=10;
-    int i=(int)(NSDate.date.timeIntervalSince1970/interval)%2,eta;
+    int turn=(int)(NSDate.date.timeIntervalSince1970/interval);
     uint64_t now=(uint64_t)(NSDate.date.timeIntervalSince1970/60);
-    int p=QHValue(word,now,i,&eta);
-    if(p<0){i=1-i;p=QHValue(word,now,i,&eta);}
-    if(p<0){self.win.hidden=YES;return;}
+    int slots[7],pct[7],periods[7],times[7],count=0;
+    NSString *money[7]={nil};
+    for(int slot=0;slot<7;slot++) {
+        uint64_t data=0;
+        if(!(word&(1ULL<<slot))||_slots[slot]<0||notify_get_state(_slots[slot],&data)!=0||!data)continue;
+        if(((now-(data>>42))&0x3fffffULL)>=15)continue;
+        int period=turn%2,minutes=-1,val=-1;
+        if(slot<3){
+            val=QHValue(data,now,period,&minutes);
+            if(val<0){period=1-period;val=QHValue(data,now,period,&minutes);}
+            if(val<0)continue;
+        }else{
+            int unit=(data>>40)&3;
+            if(unit!=1&&unit!=2)continue;
+            int64_t cents=(int64_t)(data&0xffffffffffULL);
+            if(cents&(1LL<<39))cents-=1LL<<40;
+            money[count]=[NSString stringWithFormat:@"%@ %.2f",unit==1?@"USD":@"CNY",cents/100.0];
+        }
+        slots[count]=slot;pct[count]=val;periods[count]=period;times[count]=minutes;count++;
+    }
+    if(!count){self.win.hidden=YES;return;}
+    int idx=(turn/2)%count,i=periods[idx],eta=times[idx],p=pct[idx];
     if(!self.win)[self makeWindow];
     if(!self.win)return;
     NSTimeInterval uptime=NSProcessInfo.processInfo.systemUptime;
@@ -141,19 +209,27 @@
     CGRect box=[self screenBox];
     CGFloat width=self.compact?MAX(44,52*scale):MIN(CGRectGetWidth(box)-6,224*scale);
     CGFloat height=self.compact?MAX(48,56*scale):90*scale;
+    BOOL stacked=!self.compact && count>1;
+    if(stacked){width=MIN(CGRectGetWidth(box)-6,242*scale);height=MIN(CGRectGetHeight(box)-84,scale*(12+count*61));}
     self.win.alpha=alpha/100.0;
     CGRect frame=CGRectMake(self.expandedOrigin.x,self.expandedOrigin.y,width,height);
     if(self.compact)frame.origin.x=right?CGRectGetWidth(box)-width:0;
     self.win.frame=frame;[self clamp];
     self.win.layer.maskedCorners=!self.compact? (kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner|kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner) : (right?(kCALayerMinXMinYCorner|kCALayerMinXMaxYCorner):(kCALayerMaxXMinYCorner|kCALayerMaxXMaxYCorner));
     BOOL mini=self.compact;
+    for(UIView *field in @[self.heading,self.label,self.dot,self.period,self.resetText,self.caption,self.used,self.track])field.hidden=stacked;
+    self.stack.hidden=!stacked;
+    if(stacked){
+        [self rows:count slots:slots values:pct periods:periods times:times balances:money color:color threshold:threshold width:width height:height];
+        self.win.hidden=NO;return;
+    }
     CGFloat k=width/(mini?52:224);
-    UIColor *accent=p<=threshold?UIColor.systemOrangeColor:@[[UIColor colorWithRed:.39 green:.89 blue:.77 alpha:1],UIColor.systemBlueColor,UIColor.systemPurpleColor,UIColor.systemPinkColor][color];
+    UIColor *accent=p>=0&&p<=threshold?UIColor.systemOrangeColor:@[[UIColor colorWithRed:.39 green:.89 blue:.77 alpha:1],UIColor.systemBlueColor,UIColor.systemPurpleColor,UIColor.systemPinkColor][color];
     self.win.layer.cornerRadius=(mini?15:19)*k;
     self.dot.hidden=self.period.hidden=self.resetText.hidden=self.used.hidden=self.caption.hidden=mini;
     self.dot.backgroundColor=self.fill.backgroundColor=self.caption.textColor=accent;
     self.dot.frame=CGRectMake(14*k,15*k,6*k,6*k);self.dot.layer.cornerRadius=3*k;
-    self.heading.text=((style>>51)&31)==1?@"OpenAI":@"ChatGPT";
+    self.heading.text=QHName(slots[idx]);
     self.heading.textColor=mini?self.period.textColor:UIColor.whiteColor;
     self.heading.font=[UIFont systemFontOfSize:(mini?10:12)*k weight:UIFontWeightBold];
     self.heading.frame=mini?CGRectMake(3,4*k,width-6,18*k):CGRectMake(26*k,6*k,54*k,24*k);
@@ -172,9 +248,14 @@
     self.used.text=[NSString stringWithFormat:@"已用 %d%%",100-p];self.used.frame=CGRectMake(138*k,41*k,72*k,24*k);
     CGFloat pad=(mini?7:14)*k,h=(mini?3:5)*k;
     self.track.frame=CGRectMake(pad,height-(mini?11:16)*k,width-2*pad,h);self.track.layer.cornerRadius=h/2;
-    CGFloat filled=(width-2*pad)*p/100.0;
+    CGFloat filled=(width-2*pad)*MAX(0,p)/100.0;
     self.fill.frame=CGRectMake(0,0,filled,h);self.fill.layer.cornerRadius=MIN(h,filled)/2;
     self.label.accessibilityLabel=[NSString stringWithFormat:@"%@，%@，已用百分之%d，剩余百分之%d",self.heading.text,self.period.text,100-p,p];
+    if(money[idx]){
+        self.period.text=@"余额";self.caption.hidden=self.used.hidden=self.track.hidden=YES;
+        self.label.text=money[idx];self.label.accessibilityLabel=[NSString stringWithFormat:@"%@ 余额 %@",self.heading.text,money[idx]];
+        if(!mini)self.label.frame=CGRectMake(13*k,30*k,width-26*k,45*k);
+    }
     self.win.hidden=NO;
 }
 - (void)start {
@@ -183,6 +264,10 @@
     self.lockToken=l;
     if(notify_register_dispatch(CHANNEL,&t,dispatch_get_main_queue(),^(int n){self.hiddenByUser=NO;[self render];})!=0){notify_cancel(l);return;}
     self.token=t;
+    for(int i=0;i<7;i++){
+        NSString *name=[NSString stringWithFormat:@"%s.row.%d",CHANNEL,i];
+        if(notify_register_check(name.UTF8String,&_slots[i])!=0)_slots[i]=-1;
+    }
     int style=-1;
     self.styleToken=-1;
     if(notify_register_dispatch(CHANNEL ".style",&style,dispatch_get_main_queue(),^(int n){[self render];})==0)self.styleToken=style;

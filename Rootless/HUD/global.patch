@@ -1,5 +1,5 @@
 diff --git a/src/ios/Views/Providers/QuotaDetailSheet.swift b/src/ios/Views/Providers/QuotaDetailSheet.swift
-index 9de14c6..5f085e0 100644
+index 9de14c6..12975de 100644
 --- a/src/ios/Views/Providers/QuotaDetailSheet.swift
 +++ b/src/ios/Views/Providers/QuotaDetailSheet.swift
 @@ -44,6 +44,11 @@ struct QuotaDetailSheet: View {
@@ -7,14 +7,14 @@ index 9de14c6..5f085e0 100644
                      case .pools(let sid):
                          accountSection(sid)
 +                        #if os(iOS)
-+                        if sid.vendor == .codexSubscription {
++                        if GlobalQuotaPublisher.slot(sid.vendor) != nil {
 +                            GlobalQuotaSwitch(instance:instanceId,subject:sid)
 +                        }
 +                        #endif
                          ForEach(quota.pools(of: sid)) { pool in
                              poolSection(pool)
                          }
-@@ -247,3 +252,114 @@ struct QuotaDetailSheet: View {
+@@ -247,3 +252,171 @@ struct QuotaDetailSheet: View {
          }
      }
  }
@@ -26,9 +26,23 @@ index 9de14c6..5f085e0 100644
 +
 +@MainActor private final class GlobalQuotaPublisher: ObservableObject {
 +    static let shared = GlobalQuotaPublisher()
-+    @Published var instance: String?
++    @Published private(set) var chosen = [Int:String]()
++    private var tokens = [Int:Int32]()
++    private var subjects = [Int:QuotaSubjectID]()
++    static func slot(_ vendor:QuotaVendor) -> Int? {
++        switch vendor {
++        case .codexSubscription: return 0
++        case .claudeSubscription: return 1
++        case .kimiCode: return 2
++        case .deepSeek: return 3
++        case .moonshot: return 4
++        case .siliconFlow: return 5
++        case .openRouter: return 6
++        default: return nil
++        }
++    }
 +    @Published var status = ""
-+    private var subject: QuotaSubjectID?
++
 +    private var watch: AnyCancellable?
 +    private var styleToken:Int32 = -1
 +    private var style:UInt64 = 0
@@ -42,7 +56,7 @@ index 9de14c6..5f085e0 100644
 +        style |= UInt64(clamping:min(60,max(0,dockSeconds)))<<40
 +        style |= UInt64(clamping:min(2,max(0,dockEdge)))<<48
 +        style |= UInt64(1)<<50 // explicit idle setting, including off
-+        style |= UInt64(1)<<51 // OpenAI, only codexSubscription is eligible
++
 +        if minutes != refresh { nextPoll = .distantPast }
 +        minutes = max(5,min(30,refresh))
 +        publishStyle()
@@ -54,49 +68,95 @@ index 9de14c6..5f085e0 100644
 +    private var clock: Timer?
 +    private var token:Int32 = -1
 +    private var dismissToken:Int32 = -1
-+    private let channel = "com.leohenshuai.quota.hud.v1"
++    private let channel = "com.leohenshuai.quota.hud.v2"
 +    private static func minute(_ d:Date) -> UInt64 { UInt64(max(0,d.timeIntervalSince1970)/60) }
-+    func begin(_ id:String,_ sid:QuotaSubjectID) {
-+        stop()
++    func select(_ id:String,_ sid:QuotaSubjectID,_ on:Bool) {
++        guard let slot = Self.slot(sid.vendor) else { return }
++        if !on {
++            guard chosen[slot] == id else { return }
++            chosen[slot] = nil; subjects[slot] = nil
++            if chosen.isEmpty { stop() } else { send() }
++            return
++        }
++        if token < 0 { startChannel() }
++        guard token >= 0 else { return }
++        if tokens[slot] == nil {
++            var t:Int32 = -1
++            guard notify_register_check(channel+".row."+String(slot),&t) == 0 else { status = "本机通道不可用"; return }
++            tokens[slot] = t
++        }
++        chosen[slot] = id; subjects[slot] = sid; nextPoll = .distantPast; poll()
++    }
++    private func startChannel() {
 +        guard notify_register_check(channel,&token) == 0 else { status = "系统通知通道不可用"; return }
 +        guard notify_register_dispatch(channel+".close",&dismissToken,.main,{ _ in
 +            Task { @MainActor in GlobalQuotaPublisher.shared.stop() }
 +        }) == 0 else { stop(); status = "无法注册关闭通知"; return }
-+        instance = id; subject = sid; nextPoll = .distantPast; publishStyle()
++        publishStyle()
 +        watch = QuotaStore.shared.$revision.receive(on:DispatchQueue.main).sink { [weak self] _ in
 +            Task { @MainActor in self?.send() }
 +        }
 +        clock = Timer.scheduledTimer(withTimeInterval:60,repeats:true) { [weak self] _ in
 +            Task { @MainActor in self?.poll() }
 +        }
-+        poll()
 +    }
 +    private func poll() {
-+        guard let id = instance else { return }
 +        send()
-+        if instance != nil && Date() >= nextPoll { nextPoll = Date().addingTimeInterval(Double(minutes*60)); QuotaStore.shared.refreshIfDue(instanceId:id,reason:"global-quota-hud") }
++        if Date() >= nextPoll {
++            nextPoll = Date().addingTimeInterval(Double(minutes*60))
++            for id in chosen.values { QuotaStore.shared.refreshIfDue(instanceId:id,reason:"global-quota-hud") }
++        }
 +    }
 +    func stop() {
 +        watch = nil; clock?.invalidate(); clock = nil
 +        if token >= 0 { notify_set_state(token,0); notify_post(channel); notify_cancel(token); token = -1 }
 +        if dismissToken >= 0 { notify_cancel(dismissToken); dismissToken = -1 }
-+        instance = nil; subject = nil; status = ""
++        for t in tokens.values { notify_set_state(t,0); notify_cancel(t) }
++        tokens.removeAll(); chosen.removeAll(); subjects.removeAll(); status = ""
 +    }
 +    private func send() {
-+        guard let id = instance else { return }
++        guard token >= 0 else { return }
++        var mask:UInt64 = 0
 +        let store = QuotaStore.shared
-+        guard let p = ProviderConfigStore.shared.instance(for:id), p.isEnabled,
-+              case .pools(let sid) = store.display(for:p), sid == subject else { stop(); return }
++        for (slot,t) in tokens {
++            var value:UInt64 = 0
++            if let id = chosen[slot] {
++                if let p = ProviderConfigStore.shared.instance(for:id), p.isEnabled,
++                   case .pools(let sid) = store.display(for:p), subjects[slot] == sid {
++                    value = pack(sid,slot)
++                } else { chosen[slot] = nil; subjects[slot] = nil }
++            }
++            if notify_set_state(t,value) == 0 && value != 0 { mask |= UInt64(1)<<slot }
++        }
++        if chosen.isEmpty { stop(); return }
++        guard notify_set_state(token,mask) == 0, notify_post(channel) == 0 else { stop(); status = "系统拒绝发送额度"; return }
++        status = "已选 \(chosen.count) 家 · 有效 \(mask.nonzeroBitCount) 家，缺失或过期数据不显示"
++    }
++    private func pack(_ sid:QuotaSubjectID,_ slot:Int) -> UInt64 {
++        let store = QuotaStore.shared
 +        let now = Date(), policy = QuotaFreshnessPolicy()
 +        var left:[UInt64] = [127,127], reset:[UInt64] = [0,0]
 +        var oldest = Self.minute(now)
-+        let key = QuotaPoolKey(subject:sid,family:"codex")
++        if slot >= 3 {
++            for pool in store.pools(of:sid) where pool.kind == .prepaidBalance {
++                guard policy.freshness(ofAmountsIn:pool,now:now) == .fresh,
++                      case .currency(let code) = pool.unit, ["USD","CNY"].contains(code),
++                      let balance = pool.amounts?.remaining else { continue }
++                let cents = (NSDecimalNumber(decimal:balance).doubleValue*100).rounded()
++                guard cents.isFinite, abs(cents) < 549755813888 else { continue }
++                let bits = UInt64(bitPattern:Int64(cents)) & 0xffffffffff
++                let unit:UInt64 = code == "USD" ? 1 : 2
++                return bits | (unit<<40) | ((Self.minute(pool.observedAt)&0x3fffff)<<42)
++            }
++            return 0
++        }
++        let key = QuotaPoolKey(subject:sid,family:slot == 0 ? "codex" : "subscription")
 +        for w in store.pools(of:sid).first(where:{ $0.id == key })?.windows ?? [] {
 +            guard policy.freshness(of:w,now:now) == .fresh,
 +                  let u = w.utilization(poolKind:.usageWindow,unlimited:false) else { continue }
 +            let i:Int
 +            if w.duration == 18000 || w.id == "5h" { i = 0 }
-+            else if w.duration == 604800 || w.id == "7d" { i = 1 }
++            else if w.duration == 604800 || w.id == "7d" || w.calendarPeriod == .week || w.id == "weekly" { i = 1 }
 +            else { continue }
 +            let used = NSDecimalNumber(decimal:u.percent).doubleValue
 +            guard used.isFinite, used >= 0 else { continue }
@@ -111,8 +171,7 @@ index 9de14c6..5f085e0 100644
 +                word |= (reset[i]-oldest) << (14+i*14)
 +            }
 +        }
-+        guard notify_set_state(token,word) == 0, notify_post(channel) == 0 else { stop(); status = "系统拒绝发送额度"; return }
-+        status = word == 0 ? "等待有效的 5 小时或每周额度" : "已发送本机额度 · 请查看桌面"
++        return word
 +    }
 +}
 +@MainActor private struct GlobalQuotaSwitch:View {
@@ -121,11 +180,9 @@ index 9de14c6..5f085e0 100644
 +    @ObservedObject private var sender = GlobalQuotaPublisher.shared
 +    var body:some View {
 +        Section {
-+            Toggle("全局余量悬浮窗",isOn:Binding(get:{ sender.instance == instance },set:{ value in
-+                if value { sender.begin(instance,subject) } else { sender.stop() }
-+            }))
-+            if sender.instance == instance || sender.instance == nil { Text(sender.status).font(.caption) }
-+        } footer: { Text("已集成桌面插件。仅发送比例和时间，其他本机进程可能读取。切换会替换当前显示；过期自动隐藏。") }
++            Toggle("在全局悬浮窗显示",isOn:Binding(get:{ sender.chosen.values.contains(instance) },set:{ sender.select(instance,subject,$0) }))
++            Text(sender.status).font(.caption)
++        } footer: { Text("可同时选择不同平台，同一平台仅显示一个账号。本机通知包含额度、币种、时间和平台编号，不含密钥。") }
 +    }
 +}
 +#endif
