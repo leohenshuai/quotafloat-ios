@@ -17,6 +17,8 @@ struct QuotaOneApp: App {
     @AppStorage("qh.color") var color = 0
     @AppStorage("qh.interval") var interval = 5
     @AppStorage("qh.refresh") var refresh = 10
+    @AppStorage("qh.dockSeconds") var dockSeconds = 10
+    @AppStorage("qh.dockEdge") var dockEdge = 0
     @AppStorage("qh.threshold") var threshold = 10
     private var visible:[ProviderInstance] { config.instances.filter { $0.isEnabled } }
     var body: some View {
@@ -27,9 +29,12 @@ struct QuotaOneApp: App {
                     ForEach(visible) { p in
                         Button { selection = QuotaSheetTarget(id:p.id) } label: {
                             HStack {
-                                Text(p.label).foregroundColor(.primary); Spacer()
+                                VStack(alignment:.leading,spacing:4) {
+                                    Text(p.label).foregroundColor(.primary)
+                                    Text(p.providerType.displayName).font(.caption2).foregroundColor(.secondary)
+                                }; Spacer()
                                 if hud.instance == p.id { Image(systemName:"pin.fill") }
-                                Text(summary(p)).font(.caption.monospacedDigit())
+                                Text(summary(p)).font(.caption.monospacedDigit()).multilineTextAlignment(.trailing).lineLimit(4)
                                 Image(systemName:"chevron.right").font(.caption)
                             }
                         }
@@ -44,9 +49,16 @@ struct QuotaOneApp: App {
                         Text("薄荷绿").tag(0); Text("蓝色").tag(1); Text("紫色").tag(2); Text("粉色").tag(3)
                     }
                     Stepper("橙色预警  ≤ \(threshold)%",value:$threshold,in:0...50,step:5)
+                    Picker("空闲收起",selection:$dockSeconds) {
+                        Text("关闭").tag(0)
+                        ForEach([5,10,15,30,60],id:\.self) { i in Text("\(i) 秒").tag(i) }
+                    }
+                    Picker("贴边位置",selection:$dockEdge) {
+                        Text("就近").tag(0); Text("左侧").tag(1); Text("右侧").tag(2)
+                    }.pickerStyle(.segmented)
                     Picker("轮换间隔",selection:$interval) { ForEach([3,5,10,15,30],id:\.self) { i in Text("\(i) 秒").tag(i) } }
                     Picker("检查刷新",selection:$refresh) { ForEach([5,10,15,30],id:\.self) { i in Text("\(i) 分钟").tag(i) } }
-                    Text("拖动移动 · 轻点折叠 · 长按关闭。系统暂停应用时不保证刷新，超过 15 分钟的读数隐藏。实际请求受服务商限频和原生额度策略约束。") .font(.footnote).foregroundColor(.secondary)
+                    Text("拖动定位 · 轻点贴边或展开 · 长按关闭。仅操作浮窗会重置空闲计时。进度条表示剩余比例。系统暂停应用时不保证刷新，超过 15 分钟的读数隐藏。实际请求受服务商限频和原生额度策略约束。") .font(.footnote).foregroundColor(.secondary)
                 }
                 Section { Text("基于 OpenMinis 的非官方独立版本 · GPLv3").font(.caption) }
             }
@@ -54,11 +66,11 @@ struct QuotaOneApp: App {
             .sheet(item:$selection) { target in QuotaDetailSheet(instanceId:target.id) }
             .onAppear { store.start(); refreshVisible(); sendStyle() }
             .onChange(of:phase) { if $0 == .active { refreshVisible(); sendStyle() } }
-            .onChange(of:[size,alpha,color,interval,threshold,refresh]) { _ in sendStyle() }
+            .onChange(of:[size,alpha,color,interval,threshold,refresh,dockSeconds,dockEdge]) { _ in sendStyle() }
         }.tint(.mint).preferredColorScheme(.dark)
     }
     private func sendStyle() {
-        hud.configure(size:size,alpha:alpha,color:color,interval:interval,threshold:threshold,refresh:refresh)
+        hud.configure(size:size,alpha:alpha,color:color,interval:interval,threshold:threshold,refresh:refresh,dockSeconds:dockSeconds,dockEdge:dockEdge)
     }
     private func refreshVisible() {
         for p in visible { store.refreshIfDue(instanceId:p.id,reason:"quota-home") }
@@ -72,10 +84,13 @@ struct QuotaOneApp: App {
             for w in pool.windows where policy.freshness(of:w,now:now) == .fresh {
                 if let u = w.utilization(poolKind:pool.kind,unlimited:pool.unlimited) {
                     let used = NSDecimalNumber(decimal:u.percent).doubleValue
-                    if used.isFinite && used >= 0 { labels.append(QuotaFormat.windowLabel(w)+" \(Int(max(0,100-used)))%") }
+                    if used.isFinite && used >= 0 {
+                        let left = Int(max(0,100-used))
+                        labels.append(QuotaFormat.windowLabel(w)+" 已用 \(100-left)% · 剩余 \(left)%")
+                    }
                 }
             }
-            if !labels.isEmpty { return labels.prefix(2).joined(separator:" · ") }
+            if !labels.isEmpty { return labels.prefix(2).joined(separator:"\n") }
             if let amount = pool.amounts?.remaining, policy.freshness(ofAmountsIn:pool,now:now) == .fresh { return QuotaFormat.amount(amount,unit:pool.unit) }
         }
         return "等待更新"

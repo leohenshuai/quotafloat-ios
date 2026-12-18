@@ -14,7 +14,7 @@ index 9de14c6..5f085e0 100644
                          ForEach(quota.pools(of: sid)) { pool in
                              poolSection(pool)
                          }
-@@ -247,3 +252,110 @@ struct QuotaDetailSheet: View {
+@@ -247,3 +252,114 @@ struct QuotaDetailSheet: View {
          }
      }
  }
@@ -34,11 +34,15 @@ index 9de14c6..5f085e0 100644
 +    private var style:UInt64 = 0
 +    private var nextPoll = Date.distantPast
 +    private var minutes = 10
-+    func configure(size:Int,alpha:Int,color:Int,interval:Int,threshold:Int,refresh:Int) {
++    func configure(size:Int,alpha:Int,color:Int,interval:Int,threshold:Int,refresh:Int,dockSeconds:Int,dockEdge:Int) {
 +        style = UInt64(clamping:size) | (UInt64(clamping:alpha)<<8)
 +        style |= UInt64(clamping:color)<<16
 +        style |= UInt64(clamping:interval)<<24
 +        style |= UInt64(clamping:threshold)<<32
++        style |= UInt64(clamping:min(60,max(0,dockSeconds)))<<40
++        style |= UInt64(clamping:min(2,max(0,dockEdge)))<<48
++        style |= UInt64(1)<<50 // explicit idle setting, including off
++        style |= UInt64(1)<<51 // OpenAI, only codexSubscription is eligible
 +        if minutes != refresh { nextPoll = .distantPast }
 +        minutes = max(5,min(30,refresh))
 +        publishStyle()
