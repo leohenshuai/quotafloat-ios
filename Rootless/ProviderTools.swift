@@ -8,30 +8,64 @@ private struct OneImportItem {
 @MainActor private struct OneProviderTools: View {
     @ObservedObject var config:ProviderConfigStore
     @State private var picking = false
+    var body:some View {
+        Button { picking=true } label: { Label("导入 Minis 供应商 JSON",systemImage:"square.and.arrow.down") }
+            .disabled(!config.oneReady)
+            .modifier(OneProviderImport(config:config,picking:$picking,showRecovery:true))
+    }
+}
+
+@MainActor struct OneProviderImport:ViewModifier {
+    @ObservedObject var config:ProviderConfigStore
+    @Binding var picking:Bool
+    var showRecovery=false
     @State private var items = [OneImportItem]()
     @State private var restore = [ProviderInstance]()
     @State private var preview = false
     @State private var result = ""
-    @State private var working = false
-    var body:some View {
+    @State private var showResult=false
+    @State private var queued:Result<[Data],OneFileError>?
+    @State private var paste=false
+    @State private var pasted=""
+    func body(content:Content)->some View {
         Group {
-            Button { picking = true } label: { Label("导入 Minis 供应商 JSON",systemImage:"square.and.arrow.down") }
-                .disabled(!config.oneReady || working)
-                .fileImporter(isPresented:$picking,allowedContentTypes:[.json],allowsMultipleSelection:true) { files in
-                    do {
-                        let urls = try files.get()
-                        if !urls.isEmpty { prepare(urls) }
-                    } catch { result = "未能选取文件，请重试" }
-                }
+            content
+            if showRecovery {
+            Button { paste=true } label: { Label("粘贴供应商 JSON",systemImage:"doc.on.clipboard") }.disabled(!config.oneReady)
             DisclosureGroup("供应商保护与恢复") {
                 Text(config.oneHealth).font(.caption)
                 Text("仅在本机保存供应商目录和原始 ID，不另存密钥。若原凭据丢失仍须重新授权。") .font(.caption).foregroundColor(.secondary)
-                Button("查找缺失的供应商") { recover() }.disabled(!config.oneReady || working)
+                Button("查找缺失的供应商") { recover() }.disabled(!config.oneReady)
             }
-            if working { ProgressView("正在读取文件…") }
-            if !result.isEmpty { Text(result).font(.footnote) }
+            }
         }
-        .sheet(isPresented:$preview,onDismiss:{ items=[];restore=[] }) {
+        .sheet(isPresented:$picking,onDismiss:{
+            guard let batch=queued else {return}
+            queued=nil
+            switch batch {
+            case .success(let files): if !files.isEmpty { prepare(files) }
+            case .failure(let e): result=e.text;showResult=true
+            }
+        }) {
+            OneCopyPicker { value in queued=value;picking=false }
+        }
+        .sheet(isPresented:$paste,onDismiss:{
+            if let batch=queued { queued=nil;if case .success(let data)=batch {prepare(data)} }
+            pasted=""
+        }) {
+            NavigationStack {
+                VStack {
+                    Text("仅粘贴你自己信任的 Minis 供应商 JSON。内容可能含密钥，不会自动发到聊天。") .font(.caption).padding()
+                    TextEditor(text:$pasted).autocorrectionDisabled().textInputAutocapitalization(.never).privacySensitive().padding()
+                }.navigationTitle("粘贴 JSON").navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement:.cancellationAction) { Button("取消") { paste=false } }
+                        ToolbarItem(placement:.confirmationAction) { Button("下一步") { queued = .success([Data(pasted.utf8)]);paste=false }.disabled(pasted.isEmpty || pasted.utf8.count>8_388_608) }
+                    }
+            }
+        }
+        .alert("供应商导入与恢复",isPresented:$showResult) { Button("关闭",role:.cancel) {} } message: { Text(result) }
+        .sheet(isPresented:$preview,onDismiss:{ items=[];restore=[];if !result.isEmpty { showResult=true } }) {
             NavigationStack {
                 List {
                     Section {
@@ -49,45 +83,33 @@ private struct OneImportItem {
             }
         }
     }
-    private func prepare(_ urls:[URL]) {
-        guard urls.count<=30 else { result="每次最多选 30 个文件";return }
-        result=""; working=true
-        Task {
-            let list=await Task.detached(priority:.userInitiated) { () -> [OneImportItem]? in
-                var batch=[OneImportItem](),total=0
-                for url in urls {
-                    let access=url.startAccessingSecurityScopedResource()
-                    defer { if access { url.stopAccessingSecurityScopedResource() } }
-                    guard let h=try? FileHandle(forReadingFrom:url) else { return nil }
-                    defer { try? h.close() }
-                    guard let data=try? h.read(upToCount:8_388_609), data.count<=8_388_608 else { return nil }
-                    total+=data.count;guard total<=16_777_216 else { return nil }
-                    let bytes=data.starts(with:[239,187,191]) ? Data(data.dropFirst(3)) : data
-                    guard let object=try? JSONSerialization.jsonObject(with:bytes) else { return nil }
-                    typealias Row=[String:Any]
-                    let rows:[Row]
-                    if let row=object as? Row { rows=[row] } else if let a=object as? [Row] { rows=a } else { return nil }
-                    guard !rows.isEmpty, rows.count+batch.count<=100 else { return nil }
-                    for row in rows {
-                        guard let type=row["providerType"] as? String, let label=row["label"] as? String,
-                              !label.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
-                              let raw=try? JSONSerialization.data(withJSONObject:row),let json=String(data:raw,encoding:.utf8) else {return nil}
-                        var host="默认地址"
-                        if let s=row["customBaseURL"] as? String,!s.isEmpty {
-                            guard let u=URL(string:s),let domain=u.host,u.scheme=="https",u.user==nil,u.password==nil else {return nil}
-                            host=domain
-                        }
-                        batch.append(OneImportItem(json:json,summary:label+" · "+type+"\n"+host))
-                    }
+    private func prepare(_ files:[Data]) {
+        result=""
+        var batch=[OneImportItem]()
+        for (idx,data) in files.enumerated() {
+            guard let object=try? JSONSerialization.jsonObject(with:data) else { result="第 \(idx+1) 个文件已读取，但不是有效 JSON。请从 Minis 重新导出。";showResult=true;return }
+            typealias Row=[String:Any]
+            let rows:[Row]
+            if let a=object as? [Row] { rows=a }
+            else if let row=object as? Row { rows=[row] }
+            else {rows=[]}
+            guard !rows.isEmpty,rows.count+batch.count<=100 else {result="仅支持 1 至 100 个供应商对象";showResult=true;return}
+            for row in rows {
+                guard let type=row["providerType"] as? String,let label=row["label"] as? String,
+                      !label.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+                      let raw=try? JSONSerialization.data(withJSONObject:row),let json=String(data:raw,encoding:.utf8) else {result="文件已读取，但缺少供应商类型或名称。请选择 Minis 导出的供应商 JSON，而非完整备份。";showResult=true;return}
+                var host="默认地址"
+                if let s=row["customBaseURL"] as? String,!s.isEmpty {
+                    guard let u=URL(string:s),let domain=u.host,u.scheme=="https",u.user==nil,u.password==nil else { result="自定义地址必须使用 HTTPS 且不能带登录信息";showResult=true;return }
+                    host=domain
                 }
-                return batch
-            }.value
-            working=false
-            guard let list=list,!list.isEmpty else { result="未导入。请检查文件已下载、为 Minis 供应商 JSON、单份不超过 8 MB、自定义地址使用 HTTPS。";return }
-            items=list;restore=[];preview=true
+                batch.append(OneImportItem(json:json,summary:label+" · "+type+"\n"+host))
+            }
         }
+        items=batch;restore=[];preview=true
     }
     private func recover() {
+        result="";defer { if !result.isEmpty {showResult=true} }
         do {
             items=[];restore=try config.oneRecoverable()
             if restore.isEmpty { result="没有可恢复的缺失供应商" } else { preview=true }
