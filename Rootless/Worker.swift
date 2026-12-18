@@ -115,7 +115,7 @@ private enum OneIPC {
         for j in p.jobs {
             guard let instance=ProviderConfigStore.shared.instance(for:j.id),instance.isEnabled,
                   case .pools(let sid)=QuotaStore.shared.display(for:instance), GlobalQuotaPublisher.slot(sid.vendor)==j.slot else {continue}
-            hud.select(j.id,sid)
+            hud.select(j.id,sid,true)
         }
         restoring=false
         if hud.chosen.count==p.jobs.count { hasSelection=true;sync(hud) }
