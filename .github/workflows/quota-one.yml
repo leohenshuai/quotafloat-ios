@@ -37,5 +37,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: QuotaOne-rootless
-          path: Rootless/QuotaOne_0.8.0_iphoneos-arm64.deb
+          path: Rootless/QuotaOne_0.9.0_iphoneos-arm64.deb
           if-no-files-found: error
