@@ -10,11 +10,12 @@ struct OneFileError:Error {
     let text:String
 }
 struct OneCopyPicker:UIViewControllerRepresentable {
+    var multiple=false
     let deliver:(Result<[Data],OneFileError>)->Void
     func makeCoordinator()->Coordinator { Coordinator(deliver) }
     func makeUIViewController(context:Context)->UIDocumentPickerViewController {
         let picker=UIDocumentPickerViewController(forOpeningContentTypes:[.json,.text,.data],asCopy:true)
-        picker.allowsMultipleSelection=true;picker.delegate=context.coordinator
+        picker.allowsMultipleSelection=multiple;picker.delegate=context.coordinator
         return picker
     }
     func updateUIViewController(_ uiViewController:UIDocumentPickerViewController,context:Context) {}
