@@ -14,7 +14,7 @@ index 9de14c6..12975de 100644
                          ForEach(quota.pools(of: sid)) { pool in
                              poolSection(pool)
                          }
-@@ -247,3 +252,200 @@ struct QuotaDetailSheet: View {
+@@ -247,3 +252,201 @@ struct QuotaDetailSheet: View {
          }
      }
  }
@@ -71,7 +71,7 @@ index 9de14c6..12975de 100644
 +    private var minutes = 10
 +    var workerMinutes:Int { minutes }
 +    var workerStyle:UInt64 { style }
-+    func configure(size:Int,alpha:Int,color:Int,interval:Int,threshold:Int,refresh:Int,dockSeconds:Int,dockEdge:Int,dockAll:Bool,fixed:Bool) {
++    func configure(size:Int,alpha:Int,color:Int,interval:Int,threshold:Int,refresh:Int,dockSeconds:Int,dockEdge:Int,dockAll:Bool,fixed:Bool,dockVendor:Int) {
 +        style = UInt64(clamping:size) | (UInt64(clamping:alpha)<<8)
 +        style |= UInt64(clamping:color)<<16
 +        style |= UInt64(clamping:interval)<<24
@@ -79,7 +79,8 @@ index 9de14c6..12975de 100644
 +        style |= UInt64(clamping:min(60,max(0,dockSeconds)))<<40
 +        style |= UInt64(clamping:min(2,max(0,dockEdge)))<<48
 +        style |= UInt64(1)<<50 // explicit idle setting, including off
-+        if dockAll { style |= UInt64(1)<<55 }
++        if (0..<8).contains(dockVendor) { style |= UInt64(dockVendor+1)<<57 }
++        else if dockAll { style |= UInt64(1)<<55 }
 +        if fixed { style |= UInt64(1)<<56 }
 +
 +        if minutes != refresh { nextPoll = .distantPast }

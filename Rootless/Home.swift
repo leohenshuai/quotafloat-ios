@@ -20,6 +20,17 @@ struct QuotaOneApp: App {
     @AppStorage("qh.dockSeconds") var dockSeconds = 10
     @AppStorage("qh.dockEdge") var dockEdge = 0
     @AppStorage("qh.dockAll") var dockAll = false
+    @AppStorage("qh.dockVendor") var dockVendor = -1
+    private var dockMode: Binding<Int> {
+        Binding(get:{ dockVendor >= 0 ? dockVendor : (dockAll ? -2 : -1) },set:{ value in
+            dockVendor = value >= 0 ? value : -1
+            dockAll = value == -2
+        })
+    }
+    private func dockName(_ slot:Int) -> String {
+        let names=["OpenAI","Claude","Kimi Code","DeepSeek","Moonshot","硅基流动","OpenRouter","智谱 AI"]
+        return names.indices.contains(slot) ? names[slot] : "未知厂商"
+    }
     @AppStorage("qh.fixed") var fixed = false
     @AppStorage("qh.threshold") var threshold = 10
     private var visible:[ProviderInstance] { config.instances.filter { $0.isEnabled } }
@@ -88,7 +99,17 @@ struct QuotaOneApp: App {
                     Picker("贴边位置",selection:$dockEdge) {
                         Text("就近").tag(0); Text("左侧").tag(1); Text("右侧").tag(2)
                     }.pickerStyle(.segmented)
-                    Toggle("贴边同时显示全部厂商",isOn:$dockAll)
+                    Picker("贴边显示",selection:dockMode) {
+                        Text("自动轮播").tag(-1)
+                        Text("同时显示全部厂商").tag(-2)
+                        ForEach(hud.chosen.keys.sorted(),id:\.self) { slot in
+                            Text("固定 · " + dockName(slot)).tag(slot)
+                        }
+                        if (0..<8).contains(dockVendor) && hud.chosen[dockVendor] == nil {
+                            Text("固定 · " + dockName(dockVendor) + "（未勾选）").tag(dockVendor)
+                        }
+                    }
+                    if dockVendor >= 0 { Text("仅收起时固定厂商；展开仍显示全部勾选项。同一厂商的周期仍按设置轮换。") .font(.caption).foregroundColor(.secondary) }
                     Toggle("锁定悬浮窗",isOn:$fixed)
                     if fixed { Text("已锁定：触摸、拖动、长按和空闲收起均停用。返回此处解锁，额度仍刷新。") .font(.caption).foregroundColor(.secondary) }
                     Picker("周期及贴边轮换",selection:$interval) { ForEach([3,5,10,15,30],id:\.self) { i in Text("\(i) 秒").tag(i) } }
@@ -108,11 +129,11 @@ struct QuotaOneApp: App {
             .onReceive(Timer.publish(every:30,on:.main,in:.common).autoconnect()) { _ in
                 if phase == .active && background.enabled { background.phase(true) }
             }
-            .onChange(of:[size,alpha,color,interval,threshold,refresh,dockSeconds,dockEdge,dockAll ? 1 : 0,fixed ? 1 : 0]) { _ in sendStyle() }
+            .onChange(of:[size,alpha,color,interval,threshold,refresh,dockSeconds,dockEdge,dockAll ? 1 : 0,fixed ? 1 : 0,dockVendor]) { _ in sendStyle() }
         }.tint(.mint).preferredColorScheme(.dark)
     }
     private func sendStyle() {
-        hud.configure(size:size,alpha:alpha,color:color,interval:interval,threshold:threshold,refresh:refresh,dockSeconds:dockSeconds,dockEdge:dockEdge,dockAll:dockAll,fixed:fixed)
+        hud.configure(size:size,alpha:alpha,color:color,interval:interval,threshold:threshold,refresh:refresh,dockSeconds:dockSeconds,dockEdge:dockEdge,dockAll:dockAll,fixed:fixed,dockVendor:dockVendor)
         if !hud.chosen.isEmpty { background.sync(hud) }
     }
     private func refreshVisible() {

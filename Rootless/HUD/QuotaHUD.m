@@ -281,7 +281,15 @@ static NSString *QHName(int slot){
     CGFloat width=self.compact?MAX(44,52*scale):MIN(CGRectGetWidth(box)-6,224*scale);
     CGFloat height=self.compact?MAX(48,56*scale):90*scale;
     BOOL stacked=!self.compact && count>1;
-    BOOL dockAll=self.compact&&count>1&&(style&(1ULL<<55));
+    int pin=(int)((style>>57)&15)-1;
+    BOOL pinned=self.compact&&pin>=0&&pin<8;
+    BOOL missing=NO;
+    if(pinned){
+        missing=YES;
+        for(int r=0;r<count;r++)if(slots[r]==pin){idx=r;missing=NO;break;}
+        if(!missing){i=periods[idx];eta=times[idx];p=pct[idx];}
+    }
+    BOOL dockAll=self.compact&&!pinned&&count>1&&(style&(1ULL<<55));
     if(dockAll){width=MAX(66,86*scale);height=MIN(CGRectGetHeight(box)-84,count*42*scale);}
     if(stacked){width=MIN(CGRectGetWidth(box)-6,242*scale);height=MIN(CGRectGetHeight(box)-84,scale*(12+count*61));}
     self.win.alpha=alpha/100.0;
@@ -300,6 +308,16 @@ static NSString *QHName(int slot){
         self.win.hidden=NO;return;
     }
     CGFloat k=width/(mini?52:224);
+    if(missing){
+        self.win.layer.cornerRadius=15*k;
+        self.dot.hidden=self.period.hidden=self.resetText.hidden=self.used.hidden=self.caption.hidden=self.track.hidden=YES;
+        self.heading.text=QHName(pin);self.heading.textColor=UIColor.systemGrayColor;
+        self.heading.font=[UIFont systemFontOfSize:10*k weight:UIFontWeightBold];self.heading.textAlignment=NSTextAlignmentCenter;
+        self.heading.frame=CGRectMake(3,4*k,width-6,18*k);
+        self.label.text=@"待更新";self.label.textColor=UIColor.whiteColor;self.label.font=[UIFont systemFontOfSize:11*k];self.label.textAlignment=NSTextAlignmentCenter;
+        self.label.frame=CGRectMake(3,20*k,width-6,21*k);self.label.accessibilityLabel=[QHName(pin) stringByAppendingString:@" 额度待更新"];
+        self.win.hidden=NO;return;
+    }
     UIColor *accent=p>=0&&p<=threshold?UIColor.systemOrangeColor:@[[UIColor colorWithRed:.39 green:.89 blue:.77 alpha:1],UIColor.systemBlueColor,UIColor.systemPurpleColor,UIColor.systemPinkColor][color];
     if(_old[slots[idx]])accent=UIColor.systemGrayColor;
     self.win.layer.cornerRadius=(mini?15:19)*k;
