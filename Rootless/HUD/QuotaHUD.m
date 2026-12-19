@@ -33,7 +33,7 @@ static NSString *QHName(int slot){
 @property(nonatomic) BOOL dragging,rightEdge,manualDock,fixed;
 @property(nonatomic) CGPoint expandedOrigin;
 @property(nonatomic) NSTimeInterval lastTouch;
-@property(nonatomic) int edge,idle;
+@property(nonatomic) int edge,idle,expandedAnchor; // 0 free, 1 left, 2 right
 @end
 @implementation QHPanel
 - (CGRect)screenBox {
@@ -69,14 +69,21 @@ static NSString *QHName(int slot){
             self.rightEdge=CGRectGetMidX(self.win.frame)>=CGRectGetMidX([self screenBox]);
             self.expandedOrigin=CGPointMake(self.expandedOrigin.x,self.win.frame.origin.y);
             [NSUserDefaults.standardUserDefaults setObject:NSStringFromCGPoint(self.expandedOrigin) forKey:@"QH17Origin"];
-        }else [self remember];
+        }else { self.expandedAnchor=0; [self remember]; }
         [self render];
     }
 }
 - (void)tap:(UITapGestureRecognizer *)g {
     if(self.fixed)return;
     self.lastTouch=NSProcessInfo.processInfo.systemUptime;
-    if(self.compact){self.compact=NO;self.manualDock=NO;}else [self dock:YES];
+    if(self.compact){
+        // The visible compact window, not the old saved expanded origin,
+        // determines which edge to expand inward from.
+        self.rightEdge=CGRectGetMidX(self.win.frame)>=CGRectGetMidX([self screenBox]);
+        self.expandedAnchor=self.rightEdge?2:1;
+        self.expandedOrigin=self.win.frame.origin;
+        self.compact=NO;self.manualDock=NO;
+    }else [self dock:YES];
     [self render];
 }
 - (void)close:(UILongPressGestureRecognizer *)g {
@@ -280,6 +287,8 @@ static NSString *QHName(int slot){
     self.win.alpha=alpha/100.0;
     CGRect frame=CGRectMake(self.expandedOrigin.x,self.expandedOrigin.y,width,height);
     if(self.compact)frame.origin.x=right?CGRectGetWidth(box)-width:0;
+    else if(self.expandedAnchor==1)frame.origin.x=3;
+    else if(self.expandedAnchor==2)frame.origin.x=CGRectGetWidth(box)-width-3;
     self.win.frame=frame;[self clamp];
     self.win.layer.maskedCorners=!self.compact? (kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner|kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner) : (right?(kCALayerMinXMinYCorner|kCALayerMinXMaxYCorner):(kCALayerMaxXMinYCorner|kCALayerMaxXMaxYCorner));
     BOOL mini=self.compact;
