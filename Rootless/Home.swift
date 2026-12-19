@@ -101,7 +101,9 @@ struct QuotaOneApp: App {
             .sheet(item:$selection) { target in QuotaDetailSheet(instanceId:target.id) }
             .onAppear { store.start(); background.phase(phase == .active); refreshVisible(); sendStyle(); background.restore(hud) }
             .onChange(of:phase) { background.phase($0 == .active); if $0 == .active { refreshVisible(); sendStyle(); background.restore(hud) } }
-            .onChange(of:config.oneReady) { _ in background.restore(hud) }
+            .onChange(of:config.oneReady) { ready in
+                if ready { refreshVisible(); background.restore(hud) }
+            }
             .onChange(of:store.revision) { _ in background.restore(hud) }
             .onReceive(Timer.publish(every:30,on:.main,in:.common).autoconnect()) { _ in
                 if phase == .active && background.enabled { background.phase(true) }
@@ -114,6 +116,7 @@ struct QuotaOneApp: App {
         if !hud.chosen.isEmpty { background.sync(hud) }
     }
     private func refreshVisible() {
+        guard config.oneReady else { return }
         for p in visible { store.refreshIfDue(instanceId:p.id,reason:"quota-home") }
     }
     private func vendorName(_ p:ProviderInstance) -> String {

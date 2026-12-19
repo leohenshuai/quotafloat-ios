@@ -1,34 +1,30 @@
 --- a/src/ios/Providers/ProviderConfigStore.swift
 +++ b/src/ios/Providers/ProviderConfigStore.swift
-@@ -335,7 +335,15 @@
+@@ -335,7 +335,13 @@
      /// authoritative, replace the JSON-seeded config with its dump. Extracted
      /// verbatim from init's completion closure so degraded-load recovery can
      /// re-run the same adoption after protected data becomes available.
 +    @Published private(set) var oneReady = false
 +    @Published private(set) var oneHealth = "正在核对供应商目录"
      private func adoptDB(_ db: ProviderConfigDB?) async {
++                oneReady = false
 +                let seed = self.config
 +                if loadDegradation == .none { oneBackup(seed) }
-+                defer {
-+                    oneReady = loadDegradation == .none
-+                    if oneReady { oneBackup(config) } else { oneHealth = "配置未解锁或无法读取，暂不允许导入" }
-+                }
++                defer { oneFinishLoad(seed:seed) }
                  self.db = db
                  guard let db else { return }
                  // [T-thinking-rules-phase2] Prime the synchronous thinking-rule cache the
-@@ -373,6 +381,11 @@
+@@ -372,7 +378,8 @@
+                     UserDefaults.standard.set(true, forKey: "cloudSync.providerV3.migrationCompleted")
                      logger.info("[GroupLoad] init: V3 DB is authoritative via inbound sync (no local JSON migration) — stamping migrationCompleted")
                  }
-                 let fresh = await db.dumpProviderConfig()
-+                let deleted = Set(fresh.deletedInstances.map(\.id))
-+                if fresh.instances.isEmpty && self.config.instances.contains(where:{ !deleted.contains($0.id) }) {
-+                    oneHealth = "数据库为空，已保留本地供应商列表"
-+                    return
-+                }
+-                let fresh = await db.dumpProviderConfig()
++                let fetched = await db.dumpProviderConfig()
++                let fresh = oneMergeCatalog(fetched,seed:seed)
                  let jsonGroupMembers = self.config.modelGroups.reduce(0) { $0 + $1.memberEntryIds.count }
                  let dbGroupMembers = fresh.modelGroups.reduce(0) { $0 + $1.memberEntryIds.count }
                  // [T-icloud-provider-sync-consistency] Heal any cross-device
-@@ -772,6 +785,7 @@
+@@ -772,6 +779,7 @@
              logger.error("[RebootGuard] save() suppressed — config load was degraded (\(String(describing: self.loadDegradation))); awaiting post-unlock recovery")
              return
          }
@@ -36,3 +32,33 @@
          // Any config mutation funnels through here — bump the L1 cache epoch so
          // resolveCurrentEntry re-resolves. [T-new-session-hang-credential-cache]
          configRevision &+= 1
+@@ -945,6 +953,9 @@
+     /// deletions. The JSON branch remains for pre-migration / kill-switched
+     /// devices.
+     func reloadFromDisk() async {
++        guard oneReady, loadDegradation == .none else { return }
++        let seed = config
++        defer { oneFinishLoad(seed:seed) }
+         // [T-icloud-fresh-restore-provider-groups] Mirror the init gate: the V3
+         // DB is authoritative when V3 is on AND (migration ran OR the DB is
+         // non-empty). On a fresh iCloud-restore device the migrationCompleted
+@@ -962,7 +973,7 @@
+         }
+         if let db, dbAuthoritative {
+             let priorMembers = config.modelGroups.reduce(0) { $0 + $1.memberEntryIds.count }
+-            let fresh = await db.dumpProviderConfig()
++            let fresh = oneMergeCatalog(await db.dumpProviderConfig(),seed:seed)
+             let freshMembers = fresh.modelGroups.reduce(0) { $0 + $1.memberEntryIds.count }
+             GroupOrderLog.noteAll(reason: "reload-db", before: config.modelGroups,
+                                   after: fresh.modelGroups, detail: "stage=reloadFromDisk")   // [T-group-order-log]
+@@ -973,7 +984,9 @@
+             return
+         }
+         logger.info("[GroupLoad] reloadFromDisk: V2 JSON path (no DB / v3 disabled / not migrated)")
+-        let reloadedFromJSON = Self.load(from: fileURL)
++        let loaded = Self.loadGuarded(from:fileURL)
++        guard loaded.degradation == .none else { oneHealth = "本地配置暂不可读，保留当前账号";return }
++        let reloadedFromJSON = oneMergeCatalog(loaded.config,seed:seed)
+         GroupOrderLog.noteAll(reason: "reload-json", before: config.modelGroups,
+                               after: reloadedFromJSON.modelGroups, detail: "stage=reloadFromDisk")   // [T-group-order-log]
+         config = reloadedFromJSON
