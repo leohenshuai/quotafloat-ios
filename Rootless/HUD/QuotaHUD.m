@@ -188,8 +188,9 @@ static NSString *QHName(int slot){
         name.frame=CGRectMake(pad,top+2*k,width-2*pad,16*k);
         remain.frame=CGRectMake(pad,top+17*k,width-2*pad,18*k);
         name.text=_old[slots[r]]?[QHName(slots[r]) stringByAppendingString:@" · 旧"]:QHName(slots[r]);
-        remain.text=money[r]?:[NSString stringWithFormat:@"%@ %d%%",periods[r]?@"周":@"5h",p];
-        track.hidden=money[r]!=nil;track.frame=CGRectMake(pad,top+36*k,width-2*pad,3*k);track.layer.cornerRadius=1.5*k;
+        remain.text=p==-2?@"待更新":(money[r]?:[NSString stringWithFormat:@"%@ %d%%",periods[r]?@"周":@"5h",p]);
+        if(p==-2)remain.textColor=UIColor.systemGrayColor;
+        track.hidden=money[r]!=nil||p==-2;track.frame=CGRectMake(pad,top+36*k,width-2*pad,3*k);track.layer.cornerRadius=1.5*k;
         UIView *fill=track.subviews.firstObject;fill.backgroundColor=tint;fill.frame=CGRectMake(0,0,(width-2*pad)*MAX(0,p)/100.0,3*k);fill.layer.cornerRadius=1.5*k;
     }
 }
@@ -282,14 +283,24 @@ static NSString *QHName(int slot){
     CGFloat height=self.compact?MAX(48,56*scale):90*scale;
     BOOL stacked=!self.compact && count>1;
     int pin=(int)((style>>57)&15)-1;
-    BOOL pinned=self.compact&&pin>=0&&pin<8;
+    unsigned subset=(style&(1ULL<<52)) ? (unsigned)(((style>>57)&127)|(((style>>51)&1)<<7)) : ((pin>=0&&pin<8)?1U<<pin:0);
+    BOOL pinned=self.compact&&subset!=0;
     BOOL missing=NO;
     if(pinned){
-        missing=YES;
-        for(int r=0;r<count;r++)if(slots[r]==pin){idx=r;missing=NO;break;}
-        if(!missing){i=periods[idx];eta=times[idx];p=pct[idx];}
+        int ns[8],np[8],nper[8],nt[8],n=0;
+        NSString * __strong nm[8]={nil};
+        for(int vendor=0;vendor<8;vendor++)if(subset&(1U<<vendor)){
+            ns[n]=vendor;np[n]=-2;nper[n]=0;nt[n]=-1;
+            for(int row=0;row<count;row++)if(slots[row]==vendor){
+                np[n]=pct[row];nper[n]=periods[row];nt[n]=times[row];nm[n]=money[row];break;
+            }
+            if(np[n]==-2)_old[vendor]=NO;
+            n++;
+        }
+        for(int row=0;row<n;row++){slots[row]=ns[row];pct[row]=np[row];periods[row]=nper[row];times[row]=nt[row];money[row]=nm[row];}
+        count=n;idx=0;pin=slots[0];i=periods[0];eta=times[0];p=pct[0];missing=p==-2;
     }
-    BOOL dockAll=self.compact&&!pinned&&count>1&&(style&(1ULL<<55));
+    BOOL dockAll=self.compact&&count>1&&(pinned||(style&(1ULL<<55)));
     if(dockAll){width=MAX(66,86*scale);height=MIN(CGRectGetHeight(box)-84,count*42*scale);}
     if(stacked){width=MIN(CGRectGetWidth(box)-6,242*scale);height=MIN(CGRectGetHeight(box)-84,scale*(12+count*61));}
     self.win.alpha=alpha/100.0;

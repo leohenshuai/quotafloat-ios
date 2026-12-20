@@ -21,11 +21,19 @@ struct QuotaOneApp: App {
     @AppStorage("qh.dockEdge") var dockEdge = 0
     @AppStorage("qh.dockAll") var dockAll = false
     @AppStorage("qh.dockVendor") var dockVendor = -1
+    @AppStorage("qh.dockMask") var dockMask = -1
+    private var selectedDockMask:Int {
+        dockMask >= 0 ? dockMask & 255 : ((0..<8).contains(dockVendor) ? 1 << dockVendor : 0)
+    }
     private var dockMode: Binding<Int> {
-        Binding(get:{ dockVendor >= 0 ? dockVendor : (dockAll ? -2 : -1) },set:{ value in
-            dockVendor = value >= 0 ? value : -1
+        Binding(get:{ selectedDockMask != 0 ? 1 : (dockAll ? -2 : -1) },set:{ value in
             dockAll = value == -2
+            dockVendor = -1
+            dockMask = value == 1 ? (hud.chosen.keys.sorted().first.map { 1 << $0 } ?? 0) : 0
         })
+    }
+    private var dockOptions:[Int] {
+        (0..<8).filter { hud.chosen[$0] != nil || selectedDockMask & (1 << $0) != 0 }
     }
     private func dockName(_ slot:Int) -> String {
         let names=["OpenAI","Claude","Kimi Code","DeepSeek","Moonshot","硅基流动","OpenRouter","智谱 AI"]
@@ -102,14 +110,20 @@ struct QuotaOneApp: App {
                     Picker("贴边显示",selection:dockMode) {
                         Text("自动轮播").tag(-1)
                         Text("同时显示全部厂商").tag(-2)
-                        ForEach(hud.chosen.keys.sorted(),id:\.self) { slot in
-                            Text("固定 · " + dockName(slot)).tag(slot)
-                        }
-                        if (0..<8).contains(dockVendor) && hud.chosen[dockVendor] == nil {
-                            Text("固定 · " + dockName(dockVendor) + "（未勾选）").tag(dockVendor)
-                        }
+                        Text("固定所选厂商").tag(1)
                     }
-                    if dockVendor >= 0 { Text("仅收起时固定厂商；展开仍显示全部勾选项。同一厂商的周期仍按设置轮换。") .font(.caption).foregroundColor(.secondary) }
+                    if selectedDockMask != 0 {
+                        DisclosureGroup("固定厂商 · 已选 \(selectedDockMask.nonzeroBitCount) 家") {
+                            ForEach(dockOptions,id:\.self) { slot in
+                                Toggle(dockName(slot) + (hud.chosen[slot] == nil ? "（未勾选显示）" : ""),isOn:Binding(get:{ selectedDockMask & (1 << slot) != 0 },set:{ enabled in
+                                    let previous=selectedDockMask
+                                    dockVendor = -1; dockAll=false
+                                    dockMask=enabled ? previous | (1 << slot) : previous & ~(1 << slot)
+                                })).disabled(hud.chosen[slot] == nil && selectedDockMask & (1 << slot) == 0)
+                            }
+                        }
+                        Text("收起时同时显示所选厂商；展开仍显示全部勾选项。未更新额度不会替换为其他厂商。取消最后一家恢复轮播。") .font(.caption).foregroundColor(.secondary)
+                    }
                     Toggle("锁定悬浮窗",isOn:$fixed)
                     if fixed { Text("已锁定：触摸、拖动、长按和空闲收起均停用。返回此处解锁，额度仍刷新。") .font(.caption).foregroundColor(.secondary) }
                     Picker("周期及贴边轮换",selection:$interval) { ForEach([3,5,10,15,30],id:\.self) { i in Text("\(i) 秒").tag(i) } }
@@ -129,11 +143,11 @@ struct QuotaOneApp: App {
             .onReceive(Timer.publish(every:30,on:.main,in:.common).autoconnect()) { _ in
                 if phase == .active && background.enabled { background.phase(true) }
             }
-            .onChange(of:[size,alpha,color,interval,threshold,refresh,dockSeconds,dockEdge,dockAll ? 1 : 0,fixed ? 1 : 0,dockVendor]) { _ in sendStyle() }
+            .onChange(of:[size,alpha,color,interval,threshold,refresh,dockSeconds,dockEdge,dockAll ? 1 : 0,fixed ? 1 : 0,dockVendor,dockMask]) { _ in sendStyle() }
         }.tint(.mint).preferredColorScheme(.dark)
     }
     private func sendStyle() {
-        hud.configure(size:size,alpha:alpha,color:color,interval:interval,threshold:threshold,refresh:refresh,dockSeconds:dockSeconds,dockEdge:dockEdge,dockAll:dockAll,fixed:fixed,dockVendor:dockVendor)
+        hud.configure(size:size,alpha:alpha,color:color,interval:interval,threshold:threshold,refresh:refresh,dockSeconds:dockSeconds,dockEdge:dockEdge,dockAll:dockAll,fixed:fixed,dockMask:selectedDockMask)
         if !hud.chosen.isEmpty { background.sync(hud) }
     }
     private func refreshVisible() {
