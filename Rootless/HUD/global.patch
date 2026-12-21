@@ -14,7 +14,7 @@ index 9de14c6..12975de 100644
                          ForEach(quota.pools(of: sid)) { pool in
                              poolSection(pool)
                          }
-@@ -247,3 +252,206 @@ struct QuotaDetailSheet: View {
+@@ -247,3 +252,226 @@ struct QuotaDetailSheet: View {
          }
      }
  }
@@ -168,12 +168,32 @@ index 9de14c6..12975de 100644
 +    private func pack(_ sid:QuotaSubjectID,_ slot:Int) -> UInt64 {
 +        Self.encodeRows(QuotaStore.shared.pools(of:sid),sid,slot)
 +    }
++    // One deterministic wallet choice for both foreground and worker.
++    static func preferredWallet(_ pools:[QuotaPool],now:Date) -> QuotaPool? {
++        let policy = QuotaFreshnessPolicy()
++        let candidates = pools.filter { pool in
++            guard pool.kind == .prepaidBalance, policy.freshness(ofAmountsIn:pool,now:now) == .fresh,
++                  case .currency(let code) = pool.unit, ["CNY","USD"].contains(code),
++                  let balance = pool.amounts?.remaining else { return false }
++            let cents=(NSDecimalNumber(decimal:balance).doubleValue*100).rounded()
++            return cents.isFinite && abs(cents)<549755813888
++        }
++        func rank(_ pool:QuotaPool) -> Int {
++            let positive=(pool.amounts?.remaining ?? 0)>0
++            return (positive ? 0 : 2) + (pool.unit == .currency(code:"CNY") ? 0 : 1)
++        }
++        return candidates.sorted { a,b in
++            if rank(a) != rank(b) { return rank(a)<rank(b) }
++            if a.observedAt != b.observedAt { return a.observedAt>b.observedAt }
++            return a.id.rawValue<b.id.rawValue
++        }.first
++    }
 +    static func encodeRows(_ pools:[QuotaPool],_ sid:QuotaSubjectID,_ slot:Int) -> UInt64 {
 +        let now = Date(), policy = QuotaFreshnessPolicy()
 +        var left:[UInt64] = [127,127], reset:[UInt64] = [0,0]
 +        var oldest = Self.minute(now)
 +        if slot >= 3 {
-+            for pool in pools where pool.kind == .prepaidBalance {
++            for pool in [preferredWallet(pools,now:now)].compactMap({ $0 }) {
 +                guard policy.freshness(ofAmountsIn:pool,now:now) == .fresh,
 +                      case .currency(let code) = pool.unit, ["USD","CNY"].contains(code),
 +                      let balance = pool.amounts?.remaining else { continue }

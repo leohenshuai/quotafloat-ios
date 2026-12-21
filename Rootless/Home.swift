@@ -161,7 +161,9 @@ struct QuotaOneApp: App {
     private func summary(_ p:ProviderInstance) -> String {
         guard case .pools(let sid) = store.display(for:p) else { return "查看详情" }
         let policy = QuotaFreshnessPolicy(), now = Date()
-        for pool in store.pools(of:sid) where pool.kind != .rateLimit {
+        let pools=store.pools(of:sid)
+        if let slot=GlobalQuotaPublisher.slot(sid.vendor),slot>=3,let wallet=GlobalQuotaPublisher.preferredWallet(pools,now:now),let amount=wallet.amounts?.remaining { return QuotaFormat.amount(amount,unit:wallet.unit) }
+        for pool in pools where pool.kind != .rateLimit {
             if sid.vendor == .codexSubscription && pool.id != QuotaPoolKey(subject:sid,family:"codex") { continue }
             var labels = [String]()
             for w in pool.windows where policy.freshness(of:w,now:now) == .fresh {
