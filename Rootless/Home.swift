@@ -18,6 +18,7 @@ struct QuotaOneApp: App {
     @AppStorage("qh.interval") var interval = 5
     @AppStorage("qh.refresh") var refresh = 10
     @AppStorage("qh.dockSeconds") var dockSeconds = 10
+    @AppStorage("qh.narrowDock") var narrowDock = false
     @AppStorage("qh.dockEdge") var dockEdge = 0
     @AppStorage("qh.dockAll") var dockAll = false
     @AppStorage("qh.dockVendor") var dockVendor = -1
@@ -107,6 +108,8 @@ struct QuotaOneApp: App {
                     Picker("贴边位置",selection:$dockEdge) {
                         Text("就近").tag(0); Text("左侧").tag(1); Text("右侧").tag(2)
                     }.pickerStyle(.segmented)
+                    Toggle("极窄贴边",isOn:$narrowDock)
+                    if narrowDock { Text("收起时只显示厂商简称、余额和细进度条，展开不变。") .font(.caption).foregroundColor(.secondary) }
                     Picker("贴边显示",selection:dockMode) {
                         Text("自动轮播").tag(-1)
                         Text("同时显示全部厂商").tag(-2)
@@ -143,11 +146,11 @@ struct QuotaOneApp: App {
             .onReceive(Timer.publish(every:30,on:.main,in:.common).autoconnect()) { _ in
                 if phase == .active && background.enabled { background.phase(true) }
             }
-            .onChange(of:[size,alpha,color,interval,threshold,refresh,dockSeconds,dockEdge,dockAll ? 1 : 0,fixed ? 1 : 0,dockVendor,dockMask]) { _ in sendStyle() }
+            .onChange(of:[size,alpha,color,interval,threshold,refresh,dockSeconds,dockEdge,dockAll ? 1 : 0,fixed ? 1 : 0,dockVendor,dockMask,narrowDock ? 1 : 0]) { _ in sendStyle() }
         }.tint(.mint).preferredColorScheme(.dark)
     }
     private func sendStyle() {
-        hud.configure(size:size,alpha:alpha,color:color,interval:interval,threshold:threshold,refresh:refresh,dockSeconds:dockSeconds,dockEdge:dockEdge,dockAll:dockAll,fixed:fixed,dockMask:selectedDockMask)
+        hud.configure(size:size,alpha:alpha,color:color,interval:interval,threshold:threshold,refresh:refresh,dockSeconds:dockSeconds,dockEdge:dockEdge,dockAll:dockAll,fixed:fixed,dockMask:selectedDockMask,narrowDock:narrowDock)
         if !hud.chosen.isEmpty { background.sync(hud) }
     }
     private func refreshVisible() {

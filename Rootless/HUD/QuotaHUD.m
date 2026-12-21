@@ -32,6 +32,9 @@ static NSString *QHName(int slot){
 @property(nonatomic,strong) UILabel *heading;
 @property(nonatomic) BOOL dragging,rightEdge,manualDock,fixed;
 @property(nonatomic) CGPoint expandedOrigin;
+@property(nonatomic) CGRect previousBox;
+@property(nonatomic) BOOL geometryKnown;
+// Persist semantic left/right, independent of orientation-dependent coordinates.
 @property(nonatomic) NSTimeInterval lastTouch;
 @property(nonatomic) int edge,idle,expandedAnchor; // 0 free, 1 left, 2 right
 @end
@@ -40,11 +43,14 @@ static NSString *QHName(int slot){
     CGRect b=self.win.windowScene.coordinateSpace.bounds;
     return CGRectIsEmpty(b)?UIScreen.mainScreen.bounds:b;
 }
+- (void)rememberSide {
+    [NSUserDefaults.standardUserDefaults setInteger:self.rightEdge?2:1 forKey:@"QH17DockSide"];
+}
 - (void)clamp {
     CGRect box=[self screenBox],f=self.win.frame;
     CGFloat inset=self.compact?0:3;
-    f.origin.x=MAX(inset,MIN(f.origin.x,CGRectGetWidth(box)-CGRectGetWidth(f)-inset));
-    f.origin.y=MAX(48,MIN(f.origin.y,CGRectGetHeight(box)-CGRectGetHeight(f)-34));
+    f.origin.x=MAX(CGRectGetMinX(box)+inset,MIN(f.origin.x,CGRectGetMaxX(box)-CGRectGetWidth(f)-inset));
+    f.origin.y=MAX(CGRectGetMinY(box)+48,MIN(f.origin.y,CGRectGetMaxY(box)-CGRectGetHeight(f)-34));
     self.win.frame=f;
 }
 - (void)remember {
@@ -54,7 +60,8 @@ static NSString *QHName(int slot){
 - (void)dock:(BOOL)manual {
     if(self.compact||self.dragging)return;
     self.expandedOrigin=self.win.frame.origin;
-    self.rightEdge=CGRectGetMidX(self.win.frame)>=CGRectGetMidX([self screenBox]);
+    self.rightEdge=self.edge==2||(self.edge!=1&&(self.expandedAnchor!=0?self.expandedAnchor==2:CGRectGetMidX(self.win.frame)>=CGRectGetMidX([self screenBox])));
+    [self rememberSide];
     self.manualDock=manual;self.compact=YES;
 }
 - (void)pan:(UIPanGestureRecognizer *)g {
@@ -66,10 +73,11 @@ static NSString *QHName(int slot){
     if(g.state==UIGestureRecognizerStateEnded||g.state==UIGestureRecognizerStateCancelled||g.state==UIGestureRecognizerStateFailed){
         self.dragging=NO;
         if(self.compact){
-            self.rightEdge=CGRectGetMidX(self.win.frame)>=CGRectGetMidX([self screenBox]);
+            self.rightEdge=self.edge==2||(self.edge!=1&&CGRectGetMidX(self.win.frame)>=CGRectGetMidX([self screenBox]));
+            [self rememberSide];
             self.expandedOrigin=CGPointMake(self.expandedOrigin.x,self.win.frame.origin.y);
             [NSUserDefaults.standardUserDefaults setObject:NSStringFromCGPoint(self.expandedOrigin) forKey:@"QH17Origin"];
-        }else { self.expandedAnchor=0; [self remember]; }
+        }else { self.expandedAnchor=0; [NSUserDefaults.standardUserDefaults setInteger:0 forKey:@"QH17ExpandedAnchor"]; [self remember]; }
         [self render];
     }
 }
@@ -79,8 +87,10 @@ static NSString *QHName(int slot){
     if(self.compact){
         // The visible compact window, not the old saved expanded origin,
         // determines which edge to expand inward from.
-        self.rightEdge=CGRectGetMidX(self.win.frame)>=CGRectGetMidX([self screenBox]);
+        self.rightEdge=self.edge==2||(self.edge!=1&&self.rightEdge);
+        [self rememberSide];
         self.expandedAnchor=self.rightEdge?2:1;
+        [NSUserDefaults.standardUserDefaults setInteger:self.expandedAnchor forKey:@"QH17ExpandedAnchor"];
         self.expandedOrigin=self.win.frame.origin;
         self.compact=NO;self.manualDock=NO;
     }else [self dock:YES];
@@ -101,6 +111,10 @@ static NSString *QHName(int slot){
     self.win.rootViewController=[UIViewController new];
     NSString *old=[[NSUserDefaults standardUserDefaults] stringForKey:@"QH17Origin"];
     CGPoint p=old?CGPointFromString(old):CGPointMake(14,88);
+    NSInteger savedSide=[NSUserDefaults.standardUserDefaults integerForKey:@"QH17DockSide"];
+    self.rightEdge=savedSide==2;
+    self.expandedAnchor=(int)[NSUserDefaults.standardUserDefaults integerForKey:@"QH17ExpandedAnchor"];
+    if(self.expandedAnchor<0||self.expandedAnchor>2)self.expandedAnchor=0;
     self.expandedOrigin=p;self.win.frame=CGRectMake(p.x,p.y,230,72);
     self.lastTouch=NSProcessInfo.processInfo.systemUptime;
     UIView *v=self.win.rootViewController.view;
@@ -194,6 +208,31 @@ static NSString *QHName(int slot){
         UIView *fill=track.subviews.firstObject;fill.backgroundColor=tint;fill.frame=CGRectMake(0,0,(width-2*pad)*MAX(0,p)/100.0,3*k);fill.layer.cornerRadius=1.5*k;
     }
 }
+- (void)narrowRows:(int)count slots:(int *)slots values:(int *)values periods:(int *)periods balances:(NSString * __strong *)money color:(int)color threshold:(int)threshold width:(CGFloat)width height:(CGFloat)height {
+    self.stack.frame=CGRectMake(0,0,width,height);
+    NSArray *shortNames=@[@"OA",@"CL",@"Kimi",@"DS",@"月之",@"硅基",@"OR",@"GLM"];
+    CGFloat rowH=height/count,k=MIN(width/42.0,rowH/34.0),pad=3*k;
+    UIColor *base=@[[UIColor colorWithRed:.39 green:.89 blue:.77 alpha:1],UIColor.systemBlueColor,UIColor.systemPurpleColor,UIColor.systemPinkColor][color];
+    self.win.layer.cornerRadius=10*k;
+    for(int r=0;r<8;r++){
+        UILabel *name=self.lines[r*4],*detail=self.lines[r*4+1],*spent=self.lines[r*4+2],*remain=self.lines[r*4+3];
+        UIView *track=self.meters[r];
+        detail.hidden=spent.hidden=YES;name.hidden=remain.hidden=track.hidden=r>=count;
+        if(r>=count)continue;
+        CGFloat top=r*rowH;
+        int p=values[r]; UIColor *tint=_old[slots[r]]||p==-2?UIColor.systemGrayColor:(p>=0&&p<=threshold?UIColor.systemOrangeColor:base);
+        name.textAlignment=remain.textAlignment=NSTextAlignmentCenter;
+        name.font=[UIFont systemFontOfSize:9*k weight:UIFontWeightSemibold];name.textColor=UIColor.whiteColor;
+        remain.font=[UIFont monospacedDigitSystemFontOfSize:11*k weight:UIFontWeightBold];remain.textColor=tint;
+        name.frame=CGRectMake(pad,top+2*k,width-2*pad,12*k);remain.frame=CGRectMake(pad,top+14*k,width-2*pad,15*k);
+        name.text=[shortNames[slots[r]] stringByAppendingString:_old[slots[r]]?@"·旧":@""];
+        NSString *balance=money[r];if(balance){balance=[[balance stringByReplacingOccurrencesOfString:@"CNY " withString:@"¥"] stringByReplacingOccurrencesOfString:@"USD " withString:@"$"];}
+        remain.text=p==-2?@"待更新":(balance?:[NSString stringWithFormat:@"%d%%",p]);
+        remain.accessibilityLabel=[NSString stringWithFormat:@"%@ %@",QHName(slots[r]),balance?:remain.text];
+        track.hidden=balance!=nil||p==-2;track.frame=CGRectMake(pad,top+30*k,width-2*pad,2*k);track.layer.cornerRadius=k;
+        UIView *fill=track.subviews.firstObject;fill.backgroundColor=tint;fill.frame=CGRectMake(0,0,(width-2*pad)*MAX(0,p)/100.0,2*k);fill.layer.cornerRadius=k;
+    }
+}
 - (void)wakeCheck {
     NSUInteger cycle=++self.wakeCycle;
     [self render];
@@ -273,6 +312,18 @@ static NSString *QHName(int slot){
         self.lastTouch=uptime;
         if(!self.manualDock)self.compact=NO;
     }
+    CGRect geometry=[self screenBox];
+    if(self.geometryKnown && !CGRectEqualToRect(geometry,self.previousBox)) {
+        // Preserve the side; only remap vertical position to the new screen.
+        CGFloat oldTravel=MAX(1,CGRectGetHeight(self.previousBox)-82-CGRectGetHeight(self.win.frame));
+        CGFloat fraction=MAX(0,MIN(1,(self.expandedOrigin.y-CGRectGetMinY(self.previousBox)-48)/oldTravel));
+        CGFloat newTravel=MAX(0,CGRectGetHeight(geometry)-82-CGRectGetHeight(self.win.frame));
+        self.expandedOrigin=CGPointMake(self.expandedOrigin.x,CGRectGetMinY(geometry)+48+fraction*newTravel);
+        self.dragging=NO;
+        os_log(OS_LOG_DEFAULT,"QuotaHUD: geometry changed, retaining side");
+    }
+    self.previousBox=geometry;self.geometryKnown=YES;
+    if(self.compact && edge!=0 && self.edge!=edge){self.rightEdge=edge==2;[self rememberSide];}
     self.edge=edge;self.idle=idle;
     if(self.dragging)return;
     if(!fixed&&idle>0&&uptime-self.lastTouch>=idle)[self dock:NO];
@@ -300,19 +351,24 @@ static NSString *QHName(int slot){
         for(int row=0;row<n;row++){slots[row]=ns[row];pct[row]=np[row];periods[row]=nper[row];times[row]=nt[row];money[row]=nm[row];}
         count=n;idx=0;pin=slots[0];i=periods[0];eta=times[0];p=pct[0];missing=p==-2;
     }
+    BOOL narrow=self.compact&&(style&(1ULL<<53));
     BOOL dockAll=self.compact&&count>1&&(pinned||(style&(1ULL<<55)));
+    BOOL narrowRows=narrow;
+    if(narrowRows&&!dockAll){slots[0]=slots[idx];pct[0]=missing?-2:p;periods[0]=i;times[0]=eta;money[0]=missing?nil:money[idx];count=1;idx=0;}
     if(dockAll){width=MAX(66,86*scale);height=MIN(CGRectGetHeight(box)-84,count*42*scale);}
+    if(narrowRows){width=MAX(34,42*scale);height=MIN(MAX(1,CGRectGetHeight(box)-82),count*MAX(28,34*scale));}
     if(stacked){width=MIN(CGRectGetWidth(box)-6,242*scale);height=MIN(CGRectGetHeight(box)-84,scale*(12+count*61));}
     self.win.alpha=alpha/100.0;
     CGRect frame=CGRectMake(self.expandedOrigin.x,self.expandedOrigin.y,width,height);
-    if(self.compact)frame.origin.x=right?CGRectGetWidth(box)-width:0;
-    else if(self.expandedAnchor==1)frame.origin.x=3;
-    else if(self.expandedAnchor==2)frame.origin.x=CGRectGetWidth(box)-width-3;
+    if(self.compact)frame.origin.x=right?CGRectGetMaxX(box)-width:CGRectGetMinX(box);
+    else if(self.expandedAnchor==1)frame.origin.x=CGRectGetMinX(box)+3;
+    else if(self.expandedAnchor==2)frame.origin.x=CGRectGetMaxX(box)-width-3;
     self.win.frame=frame;[self clamp];
     self.win.layer.maskedCorners=!self.compact? (kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner|kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner) : (right?(kCALayerMinXMinYCorner|kCALayerMinXMaxYCorner):(kCALayerMaxXMinYCorner|kCALayerMaxXMaxYCorner));
     BOOL mini=self.compact;
-    for(UIView *field in @[self.heading,self.label,self.dot,self.period,self.resetText,self.caption,self.used,self.track])field.hidden=stacked||dockAll;
-    self.stack.hidden=!(stacked||dockAll);
+    for(UIView *field in @[self.heading,self.label,self.dot,self.period,self.resetText,self.caption,self.used,self.track])field.hidden=stacked||dockAll||narrowRows;
+    self.stack.hidden=!(stacked||dockAll||narrowRows);
+    if(narrowRows){[self narrowRows:count slots:slots values:pct periods:periods balances:money color:color threshold:threshold width:width height:height];self.win.hidden=NO;return;}
     if(dockAll){[self dockRows:count slots:slots values:pct periods:periods balances:money color:color threshold:threshold width:width height:height];self.win.hidden=NO;return;}
     if(stacked){
         [self rows:count slots:slots values:pct periods:periods times:times balances:money color:color threshold:threshold width:width height:height];
@@ -381,7 +437,7 @@ static NSString *QHName(int slot){
         if(self.hiddenByUser)return;
         if(self.resumePending || (self.win && !self.win.hidden))[self render];
     }];
-    for(NSNotificationName event in @[UIScreenCapturedDidChangeNotification,UIApplicationDidBecomeActiveNotification,UISceneDidActivateNotification]){
+    for(NSNotificationName event in @[UIScreenCapturedDidChangeNotification,UIApplicationDidBecomeActiveNotification,UISceneDidActivateNotification,UIDeviceOrientationDidChangeNotification]){
         [NSNotificationCenter.defaultCenter addObserverForName:event object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){[self wakeCheck];}];
     }
     os_log(OS_LOG_DEFAULT,"QuotaHUD: listener ready");[self render];
