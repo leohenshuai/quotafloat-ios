@@ -2,8 +2,141 @@
 #import <notify.h>
 #import <os/log.h>
 #import "QuotaWire.h"
-enum { QHClaudeSlot=1, QHRowCapacity=9 }; // Eight vendors plus a second Claude window.
 #define CHANNEL "com.leohenshuai.quota.hud.v2"
+static NSString *QHName(int slot){
+    return @[@"OpenAI",@"Claude",@"Kimi Code",@"DeepSeek",@"Moonshot",@"硅基流动",@"OpenRouter",@"智谱 AI"][slot];
+}
+@interface QHItem : NSObject
+@property(nonatomic) int slot,a,b,etaA,etaB; // a: 5h, b: weekly, -1 when absent
+@property(nonatomic) BOOL old;
+@property(nonatomic,copy) NSString *money;
+@end
+@implementation QHItem
+@end
+static UIColor *QHHex(int v){return [UIColor colorWithRed:((v>>16)&255)/255.0 green:((v>>8)&255)/255.0 blue:(v&255)/255.0 alpha:1];}
+static void QHText(NSString *s,CGRect r,CGFloat size,BOOL bold,UIColor *c,NSTextAlignment align){
+    if(!s.length)return;
+    UIFont *f=[UIFont monospacedDigitSystemFontOfSize:size weight:bold?UIFontWeightBold:UIFontWeightMedium];
+    CGFloat w=[s sizeWithAttributes:@{NSFontAttributeName:f}].width;
+    if(w>r.size.width && w>0)f=[f fontWithSize:size*r.size.width/w];
+    CGSize z=[s sizeWithAttributes:@{NSFontAttributeName:f}];
+    CGFloat x=r.origin.x;
+    if(align==NSTextAlignmentRight)x=CGRectGetMaxX(r)-z.width;
+    else if(align==NSTextAlignmentCenter)x=CGRectGetMidX(r)-z.width/2;
+    [s drawAtPoint:CGPointMake(x,CGRectGetMidY(r)-z.height/2) withAttributes:@{NSFontAttributeName:f,NSForegroundColorAttributeName:c}];
+}
+static void QHBar(CGRect r,int pct,UIColor *c){
+    [QHHex(0x2b3442) setFill];
+    [[UIBezierPath bezierPathWithRoundedRect:r cornerRadius:r.size.height/2] fill];
+    if(pct<=0)return;
+    r.size.width=MAX(r.size.height,r.size.width*MIN(pct,100)/100.0);
+    [c setFill];
+    [[UIBezierPath bezierPathWithRoundedRect:r cornerRadius:r.size.height/2] fill];
+}
+static void QHRing(CGPoint p,CGFloat radius,CGFloat line,int pct,UIColor *c){
+    UIBezierPath *bg=[UIBezierPath bezierPathWithArcCenter:p radius:radius startAngle:0 endAngle:2*M_PI clockwise:YES];
+    bg.lineWidth=line;[QHHex(0x2b3442) setStroke];[bg stroke];
+    if(pct<=0)return;
+    UIBezierPath *arc=[UIBezierPath bezierPathWithArcCenter:p radius:radius startAngle:-M_PI_2 endAngle:-M_PI_2+2*M_PI*MIN(pct,100)/100.0 clockwise:YES];
+    arc.lineWidth=line;arc.lineCapStyle=kCGLineCapRound;[c setStroke];[arc stroke];
+}
+static NSString *QHReset(int eta){
+    if(eta<0)return @"";
+    return eta>=1440?[NSString stringWithFormat:@" · %d天%d时后重置",eta/1440,eta%1440/60]:[NSString stringWithFormat:@" · %d时%d分后重置",eta/60,eta%60];
+}
+@interface QHCardView : UIView
+@property(nonatomic,copy) NSArray<QHItem *> *items;
+@property(nonatomic) BOOL mini,narrow;
+@property(nonatomic) int color,threshold;
+@property(nonatomic) CGFloat k;
+- (CGFloat)unitHeight;
+@end
+@implementation QHCardView
+- (CGFloat)tileHeight:(QHItem *)it {
+    if(it.money || (it.a<0&&it.b<0))return self.narrow?32:40;
+    return self.narrow?46:60;
+}
+- (CGFloat)groupHeight:(QHItem *)it {
+    if(it.money || (it.a<0&&it.b<0))return 30;
+    return 22+30*((it.a>=0)+(it.b>=0));
+}
+- (CGFloat)unitHeight {
+    CGFloat h=self.mini?0:16+9*MAX(0,(int)self.items.count-1);
+    for(QHItem *it in self.items)h+=self.mini?[self tileHeight:it]:[self groupHeight:it];
+    return h;
+}
+- (UIColor *)tint:(int)pct second:(BOOL)second old:(BOOL)old {
+    if(old)return UIColor.systemGrayColor;
+    if(pct<=self.threshold)return UIColor.systemOrangeColor;
+    NSArray *first=@[QHHex(0x5fe0c0),QHHex(0x7aa8ff),QHHex(0xb99cff),QHHex(0xff8fc0)];
+    if(second)return self.color==1?first[0]:first[1];
+    return first[self.color&3];
+}
+- (void)drawRect:(CGRect)rect {
+    if(self.mini)[self drawTiles];else [self drawGroups];
+}
+- (void)drawGroups {
+    CGFloat k=self.k,y=8*k;
+    UIColor *white=QHHex(0xf5f7fa),*gray=QHHex(0x8d99ab);
+    for(NSUInteger n=0;n<self.items.count;n++){
+        QHItem *it=self.items[n];
+        if(n){[QHHex(0x2b3442) setFill];UIRectFill(CGRectMake(14*k,y+4*k,214*k,MAX(.5,k*.7)));y+=9*k;}
+        NSString *name=it.old?[QHName(it.slot) stringByAppendingString:@" · 旧"]:QHName(it.slot);
+        BOOL single=it.money || (it.a<0&&it.b<0);
+        CGFloat head=single?30:22;
+        QHText(name,CGRectMake(14*k,y,120*k,head*k),13*k,YES,white,NSTextAlignmentLeft);
+        CGRect right=CGRectMake(138*k,y,90*k,head*k);
+        if(it.money)QHText(it.money,right,15*k,YES,it.old?gray:white,NSTextAlignmentRight);
+        else QHText(single?@"待更新":@"剩余",right,10*k,NO,gray,NSTextAlignmentRight);
+        y+=head*k;
+        if(single)continue;
+        for(int w=0;w<2;w++){
+            int pct=w?it.b:it.a,eta=w?it.etaB:it.etaA;
+            if(pct<0)continue;
+            QHText(w?@"本周":@"5 时",CGRectMake(14*k,y,34*k,18*k),11*k,NO,gray,NSTextAlignmentLeft);
+            QHBar(CGRectMake(52*k,y+7*k,126*k,4*k),pct,[self tint:pct second:(w&&it.a>=0) old:it.old]);
+            QHText([NSString stringWithFormat:@"%d%%",pct],CGRectMake(182*k,y,46*k,18*k),14*k,YES,white,NSTextAlignmentRight);
+            NSString *sub=[NSString stringWithFormat:@"已用 %d%%%@",100-pct,QHReset(eta)];
+            QHText(sub,CGRectMake(52*k,y+15*k,176*k,13*k),9.5*k,NO,gray,NSTextAlignmentLeft);
+            y+=30*k;
+        }
+    }
+}
+- (void)drawTiles {
+    CGFloat k=self.k,W=self.bounds.size.width,y=0;
+    NSArray *tags=@[@"OA",@"CL",@"KM",@"DS",@"MS",@"硅基",@"OR",@"GLM"];
+    UIColor *white=QHHex(0xf5f7fa),*gray=QHHex(0x8d99ab);
+    for(QHItem *it in self.items){
+        CGFloat h=[self tileHeight:it]*k;
+        NSString *tag=tags[it.slot];
+        CGRect line=CGRectMake(2*k,0,W-4*k,12*k);
+        if(it.money || (it.a<0&&it.b<0)){
+            line.origin.y=y+h*.16;QHText(tag,line,8.5*k,YES,gray,NSTextAlignmentCenter);
+            NSString *v=it.money?:@"待更新";
+            v=[[v stringByReplacingOccurrencesOfString:@"CNY " withString:@"¥"] stringByReplacingOccurrencesOfString:@"USD " withString:@"$"];
+            line.origin.y=y+h*.52;QHText(v,line,10*k,YES,it.old||!it.money?gray:white,NSTextAlignmentCenter);
+        }else{
+            CGFloat radius=(self.narrow?12.5:16)*k,lw=(self.narrow?2.6:3.2)*k;
+            CGPoint c=CGPointMake(W/2,y+radius+6*k);
+            int first=it.a>=0?it.a:it.b;
+            UIColor *ca=[self tint:first second:NO old:it.old];
+            QHRing(c,radius,lw,first,ca);
+            BOOL two=it.a>=0&&it.b>=0;
+            UIColor *cb=two?[self tint:it.b second:YES old:it.old]:nil;
+            if(two)QHRing(c,radius-(self.narrow?4:5)*k,lw,it.b,cb);
+            QHText(tag,CGRectMake(c.x-6*k,c.y-5*k,12*k,10*k),7*k,YES,white,NSTextAlignmentCenter);
+            line.origin.y=CGRectGetMaxY(CGRectMake(0,c.y,0,radius))+4*k;
+            if(two){
+                CGRect l=line,r=line;l.size.width=W/2-3*k;r.origin.x=W/2+2*k;r.size.width=W/2-3*k;
+                QHText([NSString stringWithFormat:@"%d",it.a],l,10*k,YES,ca,NSTextAlignmentRight);
+                QHText(@"·",CGRectMake(W/2-2*k,line.origin.y,4*k,12*k),9*k,NO,gray,NSTextAlignmentCenter);
+                QHText([NSString stringWithFormat:@"%d",it.b],r,10*k,YES,cb,NSTextAlignmentLeft);
+            }else QHText([NSString stringWithFormat:@"%d%%",first],line,10*k,YES,ca,NSTextAlignmentCenter);
+        }
+        y+=h;
+    }
+}
+@end
 @interface QHWindow:UIWindow
 @property(nonatomic) BOOL touchLocked;
 @end
@@ -14,23 +147,14 @@ enum { QHClaudeSlot=1, QHRowCapacity=9 }; // Eight vendors plus a second Claude 
     return [super hitTest:p withEvent:e];
 }
 @end
-static NSString *QHName(int slot){
-    return @[@"OpenAI",@"Claude",@"Kimi Code",@"DeepSeek",@"Moonshot",@"硅基流动",@"OpenRouter",@"智谱 AI"][slot];
-}
 @interface QHPanel:NSObject
-{ int _slots[8]; BOOL _old[8]; }
-@property(nonatomic,strong) UIView *stack;
-@property(nonatomic,strong) NSMutableArray<UILabel *> *lines;
-@property(nonatomic,strong) NSMutableArray<UIView *> *meters;
+{ int _slots[8]; }
 @property(nonatomic,strong) QHWindow *win;
-@property(nonatomic,strong) UILabel *label;
-@property(nonatomic,strong) UIView *track,*fill,*dot;
-@property(nonatomic,strong) UILabel *period,*resetText,*used,*caption;
+@property(nonatomic,strong) QHCardView *card;
 @property(nonatomic,strong) NSTimer *tick;
 @property(nonatomic) int token,lockToken,styleToken;
 @property(nonatomic) BOOL compact,hiddenByUser,resumePending;
 @property(nonatomic) NSUInteger wakeCycle;
-@property(nonatomic,strong) UILabel *heading;
 @property(nonatomic) BOOL dragging,rightEdge,manualDock,fixed;
 @property(nonatomic) CGPoint expandedOrigin;
 @property(nonatomic) CGRect previousBox;
@@ -121,123 +245,14 @@ static NSString *QHName(int slot){
     UIView *v=self.win.rootViewController.view;
     v.backgroundColor=[UIColor colorWithRed:.078 green:.11 blue:.157 alpha:1];
     self.win.backgroundColor=UIColor.clearColor;self.win.layer.cornerRadius=13;self.win.clipsToBounds=YES;
-    self.heading=[UILabel new];self.heading.textColor=UIColor.systemMintColor;
-    self.heading.adjustsFontSizeToFitWidth=YES;self.heading.minimumScaleFactor=.65;[v addSubview:self.heading];
-    self.label=[UILabel new];self.label.textColor=UIColor.whiteColor;
-    self.label.font=[UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightSemibold];
-    self.label.adjustsFontSizeToFitWidth=YES;self.label.minimumScaleFactor=.68;
-    [v addSubview:self.label];
-    self.period=[UILabel new]; self.resetText=[UILabel new]; self.used=[UILabel new]; self.caption=[UILabel new];
-    for(UILabel *field in @[self.period,self.resetText,self.used,self.caption]) {
-        field.adjustsFontSizeToFitWidth=YES;field.minimumScaleFactor=.68;
-        field.textColor=[UIColor colorWithRed:.71 green:.75 blue:.81 alpha:1];[v addSubview:field];
-    }
-    self.resetText.textAlignment=self.used.textAlignment=NSTextAlignmentRight;
-    self.dot=[UIView new];self.track=[UIView new];self.fill=[UIView new];
-    self.track.backgroundColor=[UIColor colorWithWhite:1 alpha:.15];
-    [v addSubview:self.dot];[v addSubview:self.track];[self.track addSubview:self.fill];
-    self.stack=[UIView new];self.stack.userInteractionEnabled=NO;[v addSubview:self.stack];
-    self.lines=[NSMutableArray array];self.meters=[NSMutableArray array];
-    for(int row=0;row<QHRowCapacity;row++){
-        for(int col=0;col<4;col++){
-            UILabel *l=[UILabel new];l.adjustsFontSizeToFitWidth=YES;l.minimumScaleFactor=.55;
-            l.textAlignment=(col%2)?NSTextAlignmentRight:NSTextAlignmentLeft;
-            [self.stack addSubview:l];[self.lines addObject:l];
-        }
-        UIView *track=[UIView new];track.backgroundColor=[UIColor colorWithWhite:1 alpha:.15];
-        [track addSubview:[UIView new]];[self.stack addSubview:track];[self.meters addObject:track];
-    }
+    self.card=[[QHCardView alloc] initWithFrame:v.bounds];
+    self.card.opaque=NO;self.card.backgroundColor=UIColor.clearColor;self.card.userInteractionEnabled=NO;
+    self.card.isAccessibilityElement=YES;[v addSubview:self.card];
     self.win.layer.cornerCurve=kCACornerCurveContinuous;
     [v addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)]];
     [v addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tap:)]];
     [v addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(close:)]];
     os_log(OS_LOG_DEFAULT,"QuotaHUD: window created");
-}
-- (void)rows:(int)count slots:(int *)slots values:(int *)values periods:(int *)periods times:(int *)times balances:(NSString * __strong *)money color:(int)color threshold:(int)threshold width:(CGFloat)width height:(CGFloat)height {
-    self.stack.frame=CGRectMake(0,0,width,height);
-    CGFloat x=width/242.0,y=height/(12+61*count),k=MIN(x,y);
-    self.win.layer.cornerRadius=18*x;
-    UIColor *base=@[[UIColor colorWithRed:.39 green:.89 blue:.77 alpha:1],UIColor.systemBlueColor,UIColor.systemPurpleColor,UIColor.systemPinkColor][color];
-    UIColor *muted=[UIColor colorWithWhite:.78 alpha:1];
-    for(int r=0;r<QHRowCapacity;r++){
-        UILabel *name=self.lines[r*4],*detail=self.lines[r*4+1],*spent=self.lines[r*4+2],*remain=self.lines[r*4+3];
-        UIView *track=self.meters[r];
-        name.hidden=detail.hidden=spent.hidden=remain.hidden=track.hidden=r>=count;
-        if(r>=count)continue;
-        remain.accessibilityLabel=nil;
-        CGFloat top=(6+61*r)*y;
-        int p=values[r],eta=times[r];
-        UIColor *tint=_old[slots[r]]?UIColor.systemGrayColor:(p>=0&&p<=threshold?UIColor.systemOrangeColor:base);
-        name.textAlignment=NSTextAlignmentLeft;remain.textAlignment=NSTextAlignmentRight;
-        name.frame=CGRectMake(14*x,top+3*y,91*x,20*y);
-        detail.frame=CGRectMake(106*x,top+3*y,122*x,20*y);
-        spent.frame=CGRectMake(14*x,top+23*y,84*x,21*y);
-        remain.frame=CGRectMake(99*x,top+22*y,129*x,22*y);
-        name.font=[UIFont systemFontOfSize:14*k weight:UIFontWeightBold];
-        detail.font=[UIFont systemFontOfSize:11*k];spent.font=[UIFont monospacedDigitSystemFontOfSize:12*k weight:UIFontWeightRegular];
-        remain.font=[UIFont monospacedDigitSystemFontOfSize:15*k weight:UIFontWeightBold];
-        name.textColor=UIColor.whiteColor;detail.textColor=spent.textColor=muted;remain.textColor=tint;
-        name.text=_old[slots[r]]?[QHName(slots[r]) stringByAppendingString:@" · 旧"]:QHName(slots[r]);
-        NSString *reset=eta<0?@"":(eta>=1440?[NSString stringWithFormat:@" · %d天%d时后重置",eta/1440,eta%1440/60]:[NSString stringWithFormat:@" · %d时%d分后重置",eta/60,eta%60]);
-        detail.text=money[r]?@"账户余额":[(periods[r]?@"每周":@"5h") stringByAppendingString:reset];
-        spent.text=money[r]?@"可用余额":[NSString stringWithFormat:@"已用 %d%%",100-p];
-        remain.text=money[r]?:[NSString stringWithFormat:@"剩余 %d%%",p];
-        track.hidden=money[r]!=nil;track.frame=CGRectMake(14*x,top+49*y,214*x,4*y);track.layer.cornerRadius=2*y;
-        UIView *fill=track.subviews.firstObject;fill.backgroundColor=tint;fill.frame=CGRectMake(0,0,214*x*MAX(0,p)/100.0,4*y);fill.layer.cornerRadius=2*y;
-    }
-}
-- (void)dockRows:(int)count slots:(int *)slots values:(int *)values periods:(int *)periods balances:(NSString * __strong *)money color:(int)color threshold:(int)threshold width:(CGFloat)width height:(CGFloat)height {
-    self.stack.frame=CGRectMake(0,0,width,height);
-    CGFloat rowH=height/count,k=MIN(width/86.0,rowH/42.0);
-    UIColor *base=@[[UIColor colorWithRed:.39 green:.89 blue:.77 alpha:1],UIColor.systemBlueColor,UIColor.systemPurpleColor,UIColor.systemPinkColor][color];
-    self.win.layer.cornerRadius=14*k;
-    for(int r=0;r<QHRowCapacity;r++){
-        UILabel *name=self.lines[r*4],*detail=self.lines[r*4+1],*spent=self.lines[r*4+2],*remain=self.lines[r*4+3];
-        UIView *track=self.meters[r];
-        detail.hidden=spent.hidden=YES;name.hidden=remain.hidden=track.hidden=r>=count;
-        if(r>=count)continue;
-        remain.accessibilityLabel=nil;
-        CGFloat top=r*rowH,pad=7*k;
-        int p=values[r];UIColor *tint=_old[slots[r]]?UIColor.systemGrayColor:(p>=0&&p<=threshold?UIColor.systemOrangeColor:base);
-        name.textAlignment=remain.textAlignment=NSTextAlignmentCenter;
-        name.font=[UIFont systemFontOfSize:11*k weight:UIFontWeightSemibold];name.textColor=[UIColor colorWithWhite:.85 alpha:1];
-        remain.font=[UIFont monospacedDigitSystemFontOfSize:13*k weight:UIFontWeightBold];remain.textColor=tint;
-        name.frame=CGRectMake(pad,top+2*k,width-2*pad,16*k);
-        remain.frame=CGRectMake(pad,top+17*k,width-2*pad,18*k);
-        name.text=_old[slots[r]]?[QHName(slots[r]) stringByAppendingString:@" · 旧"]:QHName(slots[r]);
-        remain.text=p==-2?@"待更新":(money[r]?:[NSString stringWithFormat:@"%@ %d%%",periods[r]?@"周":@"5h",p]);
-        if(p==-2)remain.textColor=UIColor.systemGrayColor;
-        track.hidden=money[r]!=nil||p==-2;track.frame=CGRectMake(pad,top+36*k,width-2*pad,3*k);track.layer.cornerRadius=1.5*k;
-        UIView *fill=track.subviews.firstObject;fill.backgroundColor=tint;fill.frame=CGRectMake(0,0,(width-2*pad)*MAX(0,p)/100.0,3*k);fill.layer.cornerRadius=1.5*k;
-    }
-}
-- (void)narrowRows:(int)count slots:(int *)slots values:(int *)values periods:(int *)periods balances:(NSString * __strong *)money color:(int)color threshold:(int)threshold width:(CGFloat)width height:(CGFloat)height {
-    self.stack.frame=CGRectMake(0,0,width,height);
-    NSArray *shortNames=@[@"OA",@"CL",@"Kimi",@"DS",@"月之",@"硅基",@"OR",@"GLM"];
-    CGFloat rowH=height/count,k=MIN(width/42.0,rowH/34.0),pad=3*k;
-    UIColor *base=@[[UIColor colorWithRed:.39 green:.89 blue:.77 alpha:1],UIColor.systemBlueColor,UIColor.systemPurpleColor,UIColor.systemPinkColor][color];
-    self.win.layer.cornerRadius=10*k;
-    for(int r=0;r<QHRowCapacity;r++){
-        UILabel *name=self.lines[r*4],*detail=self.lines[r*4+1],*spent=self.lines[r*4+2],*remain=self.lines[r*4+3];
-        UIView *track=self.meters[r];
-        detail.hidden=spent.hidden=YES;name.hidden=remain.hidden=track.hidden=r>=count;
-        if(r>=count)continue;
-        remain.accessibilityLabel=nil;
-        CGFloat top=r*rowH;
-        int p=values[r]; UIColor *tint=_old[slots[r]]||p==-2?UIColor.systemGrayColor:(p>=0&&p<=threshold?UIColor.systemOrangeColor:base);
-        name.textAlignment=remain.textAlignment=NSTextAlignmentCenter;
-        name.font=[UIFont systemFontOfSize:9*k weight:UIFontWeightSemibold];name.textColor=UIColor.whiteColor;
-        remain.font=[UIFont monospacedDigitSystemFontOfSize:11*k weight:UIFontWeightBold];remain.textColor=tint;
-        name.frame=CGRectMake(pad,top+2*k,width-2*pad,12*k);remain.frame=CGRectMake(pad,top+14*k,width-2*pad,15*k);
-        NSString *tag=shortNames[slots[r]];
-        if(slots[r]==QHClaudeSlot && p>=0)tag=periods[r]?@"CL·周":@"CL·5h";
-        name.text=[tag stringByAppendingString:_old[slots[r]]?@"·旧":@""];
-        NSString *balance=money[r];if(balance){balance=[[balance stringByReplacingOccurrencesOfString:@"CNY " withString:@"¥"] stringByReplacingOccurrencesOfString:@"USD " withString:@"$"];}
-        remain.text=p==-2?@"待更新":(balance?:[NSString stringWithFormat:@"%d%%",p]);
-        remain.accessibilityLabel=[NSString stringWithFormat:@"%@ %@ %@",QHName(slots[r]),p<0?@"":(periods[r]?@"每周":@"五小时"),balance?:remain.text];
-        track.hidden=balance!=nil||p==-2;track.frame=CGRectMake(pad,top+30*k,width-2*pad,2*k);track.layer.cornerRadius=k;
-        UIView *fill=track.subviews.firstObject;fill.backgroundColor=tint;fill.frame=CGRectMake(0,0,(width-2*pad)*MAX(0,p)/100.0,2*k);fill.layer.cornerRadius=k;
-    }
 }
 - (void)wakeCheck {
     NSUInteger cycle=++self.wakeCycle;
@@ -269,37 +284,28 @@ static NSString *QHName(int slot){
     if(!style||threshold>50)threshold=10;
     int turn=(int)(NSDate.date.timeIntervalSince1970/interval);
     uint64_t now=(uint64_t)(NSDate.date.timeIntervalSince1970/60);
-    int slots[QHRowCapacity],pct[QHRowCapacity],periods[QHRowCapacity],times[QHRowCapacity],count=0;
-    int week=-1,weekETA=-1;
-    NSString *money[QHRowCapacity]={nil};
+    NSMutableArray<QHItem *> *items=[NSMutableArray array];
     for(int slot=0;slot<8;slot++) {
         uint64_t data=0;
         if(!(word&(1ULL<<slot))||_slots[slot]<0||notify_get_state(_slots[slot],&data)!=0||!data)continue;
         uint64_t age=(now-(data>>42))&0x3fffffULL;
         uint64_t maxAge=(style&(1ULL<<54))?60:15;
         if(age>=maxAge)continue;
-        _old[slot]=age>=15;
-        int period=turn%2,minutes=-1,val=-1;
+        QHItem *it=[QHItem new];it.slot=slot;it.old=age>=15;it.a=it.b=it.etaA=it.etaB=-1;
         if(slot<3){
-            if(slot==QHClaudeSlot){
-                period=0;
-                val=QHValue(data,now,0,&minutes);
-                week=QHValue(data,now,1,&weekETA);
-                if(val<0){period=1;val=week;minutes=weekETA;week=-1;}
-            }else{
-                val=QHValue(data,now,period,&minutes);
-                if(val<0){period=1-period;val=QHValue(data,now,period,&minutes);}
-            }
-            if(val<0)continue;
+            int ea=-1,eb=-1;
+            it.a=QHValue(data,now,0,&ea);it.b=QHValue(data,now,1,&eb);it.etaA=ea;it.etaB=eb;
+            if(it.a<0&&it.b<0)continue;
         }else{
             int unit=(data>>40)&3;
             if(unit!=1&&unit!=2)continue;
             int64_t cents=(int64_t)(data&0xffffffffffULL);
             if(cents&(1LL<<39))cents-=1LL<<40;
-            money[count]=[NSString stringWithFormat:@"%@ %.2f",unit==1?@"USD":@"CNY",cents/100.0];
+            it.money=[NSString stringWithFormat:@"%@ %.2f",unit==1?@"USD":@"CNY",cents/100.0];
         }
-        slots[count]=slot;pct[count]=val;periods[count]=period;times[count]=minutes;count++;
+        [items addObject:it];
     }
+    int count=(int)items.count;
     if(!count){
         if(self.resumePending)os_log(OS_LOG_DEFAULT,"QuotaHUD: waiting for fresh data");
         self.resumePending=NO;self.win.hidden=YES;return;
@@ -308,7 +314,6 @@ static NSString *QHName(int slot){
         os_log(OS_LOG_DEFAULT,"QuotaHUD: unlocked, restoring valid rows");
         self.resumePending=NO; self.dragging=NO;
     }
-    int idx=(turn/2)%count,i=periods[idx],eta=times[idx],p=pct[idx];
     if(!self.win)[self makeWindow];
     if(!self.win)return;
     NSTimeInterval uptime=NSProcessInfo.processInfo.systemUptime;
@@ -344,111 +349,48 @@ static NSString *QHName(int slot){
     BOOL right=edge==2||(edge!=1&&self.rightEdge);
     CGFloat scale=size/100.0;
     CGRect box=[self screenBox];
-    CGFloat width=self.compact?MAX(44,52*scale):MIN(CGRectGetWidth(box)-6,224*scale);
-    CGFloat height=self.compact?MAX(48,56*scale):90*scale;
-    BOOL stacked=!self.compact && count>1;
     int pin=(int)((style>>57)&15)-1;
     unsigned subset=(style&(1ULL<<52)) ? (unsigned)(((style>>57)&127)|(((style>>51)&1)<<7)) : ((pin>=0&&pin<8)?1U<<pin:0);
-    BOOL pinned=self.compact&&subset!=0;
-    BOOL missing=NO;
-    if(pinned){
-        int ns[8],np[8],nper[8],nt[8],n=0;
-        NSString * __strong nm[8]={nil};
+    NSArray<QHItem *> *shown=items;
+    if(self.compact&&subset){
+        NSMutableArray<QHItem *> *chosen=[NSMutableArray array];
         for(int vendor=0;vendor<8;vendor++)if(subset&(1U<<vendor)){
-            ns[n]=vendor;np[n]=-2;nper[n]=0;nt[n]=-1;
-            for(int row=0;row<count;row++)if(slots[row]==vendor){
-                np[n]=pct[row];nper[n]=periods[row];nt[n]=times[row];nm[n]=money[row];break;
-            }
-            if(np[n]==-2)_old[vendor]=NO;
-            n++;
+            QHItem *found=nil;
+            for(QHItem *it in items)if(it.slot==vendor){found=it;break;}
+            if(!found){found=[QHItem new];found.slot=vendor;found.a=found.b=found.etaA=found.etaB=-1;}
+            [chosen addObject:found];
         }
-        for(int row=0;row<n;row++){slots[row]=ns[row];pct[row]=np[row];periods[row]=nper[row];times[row]=nt[row];money[row]=nm[row];}
-        count=n;idx=0;pin=slots[0];i=periods[0];eta=times[0];p=pct[0];missing=p==-2;
+        shown=chosen;
+    }else if(self.compact&&!(style&(1ULL<<55))){
+        shown=@[items[turn%count]];
     }
-    BOOL narrow=self.compact&&(style&(1ULL<<53));
-    BOOL dockAll=self.compact&&count>1&&(pinned||(style&(1ULL<<55)));
-    // Choose vendors first. Fan out Claude only after pinning and rotation,
-    // so the two windows always stay together without extra rotation slots.
-    if(self.compact&&!dockAll){
-        slots[0]=slots[idx];pct[0]=missing?-2:p;periods[0]=i;times[0]=eta;
-        money[0]=missing?nil:money[idx];count=1;idx=0;
-    }
-    if(week>=0&&count<QHRowCapacity){
-        for(int r=0;r<count;r++)if(slots[r]==QHClaudeSlot&&pct[r]>=0&&periods[r]==0){
-            for(int j=count;j>r+1;j--){
-                slots[j]=slots[j-1];pct[j]=pct[j-1];periods[j]=periods[j-1];
-                times[j]=times[j-1];money[j]=money[j-1];
-            }
-            slots[r+1]=QHClaudeSlot;pct[r+1]=week;periods[r+1]=1;
-            times[r+1]=weekETA;money[r+1]=nil;count++;break;
-        }
-    }
-    stacked=!self.compact&&count>1;
-    dockAll=self.compact&&count>1;
-    BOOL narrowRows=narrow;
-    if(dockAll){width=MAX(66,86*scale);height=MIN(CGRectGetHeight(box)-84,count*42*scale);}
-    if(narrowRows){width=MAX(34,42*scale);height=MIN(MAX(1,CGRectGetHeight(box)-82),count*MAX(28,34*scale));}
-    if(stacked){width=MIN(CGRectGetWidth(box)-6,242*scale);height=MIN(CGRectGetHeight(box)-84,scale*(12+count*61));}
+    QHCardView *card=self.card;
+    card.items=shown;card.mini=self.compact;card.narrow=self.compact&&(style&(1ULL<<53));
+    card.color=color;card.threshold=threshold;
+    CGFloat baseWidth=self.compact?(card.narrow?34:46):242;
+    CGFloat units=[card unitHeight];
+    CGFloat k=self.compact?scale:MIN(scale,(CGRectGetWidth(box)-6)/baseWidth);
+    k=MIN(k,MAX(1,CGRectGetHeight(box)-84)/MAX(1,units));
+    CGFloat width=baseWidth*k,height=units*k;
+    card.k=k;
     self.win.alpha=alpha/100.0;
     CGRect frame=CGRectMake(self.expandedOrigin.x,self.expandedOrigin.y,width,height);
     if(self.compact)frame.origin.x=right?CGRectGetMaxX(box)-width:CGRectGetMinX(box);
     else if(self.expandedAnchor==1)frame.origin.x=CGRectGetMinX(box)+3;
     else if(self.expandedAnchor==2)frame.origin.x=CGRectGetMaxX(box)-width-3;
     self.win.frame=frame;[self clamp];
+    self.win.layer.cornerRadius=(self.compact?13:18)*k;
     self.win.layer.maskedCorners=!self.compact? (kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner|kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner) : (right?(kCALayerMinXMinYCorner|kCALayerMinXMaxYCorner):(kCALayerMaxXMinYCorner|kCALayerMaxXMaxYCorner));
-    BOOL mini=self.compact;
-    for(UIView *field in @[self.heading,self.label,self.dot,self.period,self.resetText,self.caption,self.used,self.track])field.hidden=stacked||dockAll||narrowRows;
-    self.stack.hidden=!(stacked||dockAll||narrowRows);
-    if(narrowRows){[self narrowRows:count slots:slots values:pct periods:periods balances:money color:color threshold:threshold width:width height:height];self.win.hidden=NO;return;}
-    if(dockAll){[self dockRows:count slots:slots values:pct periods:periods balances:money color:color threshold:threshold width:width height:height];self.win.hidden=NO;return;}
-    if(stacked){
-        [self rows:count slots:slots values:pct periods:periods times:times balances:money color:color threshold:threshold width:width height:height];
-        self.win.hidden=NO;return;
+    card.frame=CGRectMake(0,0,width,height);
+    NSMutableString *spoken=[NSMutableString string];
+    for(QHItem *it in shown){
+        [spoken appendFormat:@"%@ ",QHName(it.slot)];
+        if(it.money)[spoken appendFormat:@"余额 %@。",it.money];
+        if(it.a>=0)[spoken appendFormat:@"五小时剩余百分之%d。",it.a];
+        if(it.b>=0)[spoken appendFormat:@"每周剩余百分之%d。",it.b];
     }
-    CGFloat k=width/(mini?52:224);
-    if(missing){
-        self.win.layer.cornerRadius=15*k;
-        self.dot.hidden=self.period.hidden=self.resetText.hidden=self.used.hidden=self.caption.hidden=self.track.hidden=YES;
-        self.heading.text=QHName(pin);self.heading.textColor=UIColor.systemGrayColor;
-        self.heading.font=[UIFont systemFontOfSize:10*k weight:UIFontWeightBold];self.heading.textAlignment=NSTextAlignmentCenter;
-        self.heading.frame=CGRectMake(3,4*k,width-6,18*k);
-        self.label.text=@"待更新";self.label.textColor=UIColor.whiteColor;self.label.font=[UIFont systemFontOfSize:11*k];self.label.textAlignment=NSTextAlignmentCenter;
-        self.label.frame=CGRectMake(3,20*k,width-6,21*k);self.label.accessibilityLabel=[QHName(pin) stringByAppendingString:@" 额度待更新"];
-        self.win.hidden=NO;return;
-    }
-    UIColor *accent=p>=0&&p<=threshold?UIColor.systemOrangeColor:@[[UIColor colorWithRed:.39 green:.89 blue:.77 alpha:1],UIColor.systemBlueColor,UIColor.systemPurpleColor,UIColor.systemPinkColor][color];
-    if(_old[slots[idx]])accent=UIColor.systemGrayColor;
-    self.win.layer.cornerRadius=(mini?15:19)*k;
-    self.dot.hidden=self.period.hidden=self.resetText.hidden=self.used.hidden=self.caption.hidden=mini;
-    self.dot.backgroundColor=self.fill.backgroundColor=self.caption.textColor=accent;
-    self.dot.frame=CGRectMake(14*k,15*k,6*k,6*k);self.dot.layer.cornerRadius=3*k;
-    self.heading.text=_old[slots[idx]]?[QHName(slots[idx]) stringByAppendingString:@" · 旧"]:QHName(slots[idx]);
-    self.heading.textColor=mini?self.period.textColor:UIColor.whiteColor;
-    self.heading.font=[UIFont systemFontOfSize:(mini?10:12)*k weight:UIFontWeightBold];
-    self.heading.frame=mini?CGRectMake(3,4*k,width-6,18*k):CGRectMake(26*k,6*k,54*k,24*k);
-    self.heading.textAlignment=self.label.textAlignment=mini?NSTextAlignmentCenter:NSTextAlignmentLeft;
-    self.period.text=i?@"每周":@"5 小时";
-    self.period.font=self.resetText.font=[UIFont systemFontOfSize:11*k];
-    self.period.frame=CGRectMake(83*k,6*k,34*k,24*k);
-    self.resetText.frame=CGRectMake(118*k,6*k,92*k,24*k);
-    self.resetText.text=eta<0?@"":(eta>=1440?[NSString stringWithFormat:@"%d天%d时后重置",eta/1440,eta%1440/60]:[NSString stringWithFormat:@"%d时%d分后重置",eta/60,eta%60]);
-    self.label.font=[UIFont monospacedDigitSystemFontOfSize:(mini?12:27)*k weight:UIFontWeightBold];
-    self.label.text=mini?[NSString stringWithFormat:@"%@ %d%%",i?@"周":@"5h",p]:[NSString stringWithFormat:@"%d%%",p];
-    CGFloat num=MIN(88*k,ceil([self.label sizeThatFits:CGSizeMake(CGFLOAT_MAX,40*k)].width)+1);
-    self.label.frame=mini?CGRectMake(3,20*k,width-6,21*k):CGRectMake(13*k,30*k,num,39*k);
-    self.caption.text=@"剩余";self.caption.font=[UIFont systemFontOfSize:12*k weight:UIFontWeightSemibold];self.caption.frame=CGRectMake(20*k+num,42*k,28*k,23*k);
-    self.used.font=[UIFont monospacedDigitSystemFontOfSize:13*k weight:UIFontWeightMedium];
-    self.used.text=[NSString stringWithFormat:@"已用 %d%%",100-p];self.used.frame=CGRectMake(138*k,41*k,72*k,24*k);
-    CGFloat pad=(mini?7:14)*k,h=(mini?3:5)*k;
-    self.track.frame=CGRectMake(pad,height-(mini?11:16)*k,width-2*pad,h);self.track.layer.cornerRadius=h/2;
-    CGFloat filled=(width-2*pad)*MAX(0,p)/100.0;
-    self.fill.frame=CGRectMake(0,0,filled,h);self.fill.layer.cornerRadius=MIN(h,filled)/2;
-    self.label.accessibilityLabel=[NSString stringWithFormat:@"%@，%@，已用百分之%d，剩余百分之%d",self.heading.text,self.period.text,100-p,p];
-    if(money[idx]){
-        self.period.text=@"余额";self.caption.hidden=self.used.hidden=self.track.hidden=YES;
-        self.label.text=money[idx];self.label.accessibilityLabel=[NSString stringWithFormat:@"%@ 余额 %@",self.heading.text,money[idx]];
-        if(!mini)self.label.frame=CGRectMake(13*k,30*k,width-26*k,45*k);
-    }
+    card.accessibilityLabel=spoken;
+    [card setNeedsDisplay];
     self.win.hidden=NO;
 }
 - (void)start {
