@@ -172,10 +172,18 @@ private struct OneWindow { let label:String; let left:Int; let reset:Date? }
                     if !hud.status.isEmpty { Text(hud.status).font(.caption).foregroundColor(.secondary) }
                 } header: { Text("正在显示 · \(hud.chosen.count) 家") }
                 Section("外观") {
-                    Stepper("窗口大小  \(size)%",value:$size,in:75...135,step:5)
-                    Stepper("不透明度  \(alpha)%",value:$alpha,in:40...100,step:5)
-                    Picker("主色",selection:$color) {
-                        Text("薄荷绿").tag(0); Text("蓝色").tag(1); Text("紫色").tag(2); Text("粉色").tag(3)
+                    sliderRow("大小",value:$size,range:75...135)
+                    sliderRow("不透明度",value:$alpha,range:40...100)
+                    HStack {
+                        Text("主色")
+                        Spacer()
+                        ForEach(0..<4,id:\.self) { i in
+                            Button { color = i } label: {
+                                Circle().fill(swatch(i)).frame(width:26,height:26)
+                                    .overlay(Circle().stroke(Color.white,lineWidth:color == i ? 2 : 0).padding(-3))
+                            }.buttonStyle(.plain).padding(.leading,10)
+                                .accessibilityLabel(["薄荷绿","蓝色","紫色","粉色"][i])
+                        }
                     }
                     Stepper("橙色预警  ≤ \(threshold)%",value:$threshold,in:0...50,step:5)
                 }
@@ -211,6 +219,17 @@ private struct OneWindow { let label:String; let left:Int; let reset:Date? }
                 } footer: { Text(fixed ? "已锁定：点击会穿过悬浮窗。在这里解锁。" : "拖动定位，轻点展开或收起，长按关闭。") }
             }
             .navigationTitle("悬浮窗")
+        }
+    }
+
+    private func swatch(_ i:Int) -> Color {
+        [Color(red:0.37,green:0.88,blue:0.75),Color(red:0.48,green:0.66,blue:1),Color(red:0.73,green:0.61,blue:1),Color(red:1,green:0.56,blue:0.75)][i & 3]
+    }
+    private func sliderRow(_ title:String,value:Binding<Int>,range:ClosedRange<Double>) -> some View {
+        VStack(spacing:2) {
+            HStack { Text(title); Spacer(); Text("\(value.wrappedValue)%").monospacedDigit().foregroundColor(.secondary) }
+            Slider(value:Binding(get:{ Double(value.wrappedValue) },set:{ value.wrappedValue = Int($0.rounded()) }),in:range,step:5)
+                .accessibilityLabel(title)
         }
     }
 
@@ -267,6 +286,8 @@ private struct OneWindow { let label:String; let left:Int; let reset:Date? }
         for p in visible { store.refreshIfDue(instanceId:p.id,reason:"quota-home") }
     }
     private func vendorName(_ p:ProviderInstance) -> String {
+        // OpenAI-compatible accounts (DeepSeek, Kimi…) must show the detected vendor, not the protocol.
+        if case .pools(let sid) = store.display(for:p), let slot = GlobalQuotaPublisher.slot(sid.vendor) { return dockName(slot) }
         if URL(string:p.customBaseURL ?? "")?.host?.lowercased() == "open.bigmodel.cn" { return "智谱 AI" }
         return p.providerType.displayName
     }
