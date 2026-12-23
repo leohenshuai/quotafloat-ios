@@ -9,22 +9,28 @@ import UniformTypeIdentifiers
 struct OneFileError:Error {
     let text:String
 }
-struct OneCopyPicker:UIViewControllerRepresentable {
-    var multiple=false
-    let deliver:(Result<[Data],OneFileError>)->Void
-    func makeCoordinator()->Coordinator { Coordinator(deliver) }
-    func makeUIViewController(context:Context)->UIDocumentPickerViewController {
+@MainActor enum OneCopyPicker {
+    // UIKit holds the delegate weakly, so keep it alive until a callback arrives.
+    private static var live:Coordinator?
+    static func present(multiple:Bool,stage:@escaping(String)->Void,deliver:@escaping(Result<[Data],OneFileError>)->Void) {
+        let scenes=UIApplication.shared.connectedScenes.compactMap{$0 as? UIWindowScene}
+        var top=scenes.flatMap{$0.windows}.first{$0.isKeyWindow}?.rootViewController
+        while let next=top?.presentedViewController {top=next}
+        guard let top else {stage("第 0 步：找不到可弹出选择器的页面");return}
+        let c=Coordinator { value in live=nil;deliver(value) }
+        c.stage=stage;live=c
         let picker=UIDocumentPickerViewController(forOpeningContentTypes:[.json,.text,.data],asCopy:true)
-        picker.allowsMultipleSelection=multiple;picker.delegate=context.coordinator
-        return picker
+        picker.allowsMultipleSelection=multiple;picker.delegate=c
+        top.present(picker,animated:true) { stage("第 1 步：选择器已打开，还没收到系统回传") }
     }
-    func updateUIViewController(_ uiViewController:UIDocumentPickerViewController,context:Context) {}
     @MainActor final class Coordinator:NSObject,UIDocumentPickerDelegate {
         let deliver:(Result<[Data],OneFileError>)->Void
         private var done=false
+        var stage:(String)->Void={_ in}
         init(_ deliver:@escaping(Result<[Data],OneFileError>)->Void){self.deliver=deliver}
         func documentPickerWasCancelled(_ controller:UIDocumentPickerViewController){finish(.success([]))}
         func documentPicker(_ controller:UIDocumentPickerViewController,didPickDocumentsAt urls:[URL]) {
+            stage("第 2 步：系统回传了 \(urls.count) 个文件，正在读取")
             guard urls.count<=30 else {finish(.failure(.init(text:"最多选择 30 个文件")));return}
             var batch=[Data](),total=0
             for (i,url) in urls.enumerated(){

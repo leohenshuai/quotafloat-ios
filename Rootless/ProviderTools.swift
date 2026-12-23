@@ -51,22 +51,29 @@ private struct OneImportItem {
     }
 }
 
+// Outlives the screen: a rebuilt view must not lose what was picked.
+@MainActor private final class OneImportSession:ObservableObject {
+    static let shared=OneImportSession()
+    static let idle="请选择供应商 JSON 文件，或粘贴内容。"
+    @Published var items=[OneImportItem]()
+    @Published var result=OneImportSession.idle
+    @Published var completed=false
+    func reset(){items=[];result=Self.idle;completed=false}
+}
+
 @MainActor private struct OneImportScreen:View {
+    @ObservedObject private var session=OneImportSession.shared
     @ObservedObject var config:ProviderConfigStore
     @Environment(\.dismiss) private var dismiss
-    @State private var picking=false
     @State private var multiple=false
     @State private var pasted=""
-    @State private var items=[OneImportItem]()
-    @State private var result="请选择供应商 JSON 文件，或粘贴内容。"
-    @State private var completed=false
     var body:some View {
         NavigationStack {
             Form {
                 Section("导入方式") {
                     Toggle("批量选择文件",isOn:$multiple).disabled(completed)
                     if multiple { Text("选中所需文件后，点击系统选择器的打开或完成按钮。") .font(.caption) }
-                    Button { result="已打开文件选择器，等待选择…";picking=true } label: { Label("选择 JSON 文件",systemImage:"folder") }.disabled(completed || !config.oneReady)
+                    Button { pick() } label: { Label("选择 JSON 文件",systemImage:"folder") }.disabled(completed || !config.oneReady)
                     if !completed && items.isEmpty {
                         TextEditor(text:$pasted).frame(minHeight:100).autocorrectionDisabled().textInputAutocapitalization(.never).privacySensitive()
                         Button("解析粘贴内容") { let data=Data(pasted.utf8);pasted="";prepare([data]) }.disabled(pasted.isEmpty || pasted.utf8.count>8_388_608 || !config.oneReady)
@@ -82,17 +89,18 @@ private struct OneImportItem {
                     } header: { Text("核对厂商与域名") } footer: { Text("同名账号由 Minis 原生导入器自动改名，不覆盖现有账号。") }
                 }
             }.navigationTitle("导入供应商").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement:.cancellationAction) { Button(completed ? "完成" : "关闭") { dismiss() } } }
-            .sheet(isPresented:$picking,onDismiss:{ if result=="已打开文件选择器，等待选择…" { result="选择器已关闭，但未收到文件回调。请重试或粘贴 JSON。" } }) {
-                OneCopyPicker(multiple:multiple) { value in
-                    // Parent screen remains mounted. Update it directly, no second preview sheet.
-                    switch value {
-                    case .success(let files):
-                        if files.isEmpty { result="已取消文件选择" } else { prepare(files) }
-                    case .failure(let e): items=[];result=e.text
-                    }
-                    picking=false
-                }
+            .toolbar { ToolbarItem(placement:.cancellationAction) { Button(completed ? "完成" : "关闭") { session.reset();dismiss() } } }
+        }
+    }
+    private var items:[OneImportItem] { get {session.items} nonmutating set {session.items=newValue} }
+    private var result:String { get {session.result} nonmutating set {session.result=newValue} }
+    private var completed:Bool { get {session.completed} nonmutating set {session.completed=newValue} }
+    private func pick() {
+        OneCopyPicker.present(multiple:multiple,stage:{ session.result=$0 }) { value in
+            switch value {
+            case .success(let files):
+                if files.isEmpty { session.result="已取消文件选择" } else { prepare(files) }
+            case .failure(let e): session.items=[];session.result=e.text
             }
         }
     }
