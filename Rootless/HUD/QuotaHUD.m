@@ -2,6 +2,7 @@
 #import <notify.h>
 #import <os/log.h>
 #import "QuotaWire.h"
+enum { QHClaudeSlot=1, QHRowCapacity=9 }; // Eight vendors plus a second Claude window.
 #define CHANNEL "com.leohenshuai.quota.hud.v2"
 @interface QHWindow:UIWindow
 @property(nonatomic) BOOL touchLocked;
@@ -137,7 +138,7 @@ static NSString *QHName(int slot){
     [v addSubview:self.dot];[v addSubview:self.track];[self.track addSubview:self.fill];
     self.stack=[UIView new];self.stack.userInteractionEnabled=NO;[v addSubview:self.stack];
     self.lines=[NSMutableArray array];self.meters=[NSMutableArray array];
-    for(int row=0;row<8;row++){
+    for(int row=0;row<QHRowCapacity;row++){
         for(int col=0;col<4;col++){
             UILabel *l=[UILabel new];l.adjustsFontSizeToFitWidth=YES;l.minimumScaleFactor=.55;
             l.textAlignment=(col%2)?NSTextAlignmentRight:NSTextAlignmentLeft;
@@ -158,11 +159,12 @@ static NSString *QHName(int slot){
     self.win.layer.cornerRadius=18*x;
     UIColor *base=@[[UIColor colorWithRed:.39 green:.89 blue:.77 alpha:1],UIColor.systemBlueColor,UIColor.systemPurpleColor,UIColor.systemPinkColor][color];
     UIColor *muted=[UIColor colorWithWhite:.78 alpha:1];
-    for(int r=0;r<8;r++){
+    for(int r=0;r<QHRowCapacity;r++){
         UILabel *name=self.lines[r*4],*detail=self.lines[r*4+1],*spent=self.lines[r*4+2],*remain=self.lines[r*4+3];
         UIView *track=self.meters[r];
         name.hidden=detail.hidden=spent.hidden=remain.hidden=track.hidden=r>=count;
         if(r>=count)continue;
+        remain.accessibilityLabel=nil;
         CGFloat top=(6+61*r)*y;
         int p=values[r],eta=times[r];
         UIColor *tint=_old[slots[r]]?UIColor.systemGrayColor:(p>=0&&p<=threshold?UIColor.systemOrangeColor:base);
@@ -189,11 +191,12 @@ static NSString *QHName(int slot){
     CGFloat rowH=height/count,k=MIN(width/86.0,rowH/42.0);
     UIColor *base=@[[UIColor colorWithRed:.39 green:.89 blue:.77 alpha:1],UIColor.systemBlueColor,UIColor.systemPurpleColor,UIColor.systemPinkColor][color];
     self.win.layer.cornerRadius=14*k;
-    for(int r=0;r<8;r++){
+    for(int r=0;r<QHRowCapacity;r++){
         UILabel *name=self.lines[r*4],*detail=self.lines[r*4+1],*spent=self.lines[r*4+2],*remain=self.lines[r*4+3];
         UIView *track=self.meters[r];
         detail.hidden=spent.hidden=YES;name.hidden=remain.hidden=track.hidden=r>=count;
         if(r>=count)continue;
+        remain.accessibilityLabel=nil;
         CGFloat top=r*rowH,pad=7*k;
         int p=values[r];UIColor *tint=_old[slots[r]]?UIColor.systemGrayColor:(p>=0&&p<=threshold?UIColor.systemOrangeColor:base);
         name.textAlignment=remain.textAlignment=NSTextAlignmentCenter;
@@ -214,21 +217,24 @@ static NSString *QHName(int slot){
     CGFloat rowH=height/count,k=MIN(width/42.0,rowH/34.0),pad=3*k;
     UIColor *base=@[[UIColor colorWithRed:.39 green:.89 blue:.77 alpha:1],UIColor.systemBlueColor,UIColor.systemPurpleColor,UIColor.systemPinkColor][color];
     self.win.layer.cornerRadius=10*k;
-    for(int r=0;r<8;r++){
+    for(int r=0;r<QHRowCapacity;r++){
         UILabel *name=self.lines[r*4],*detail=self.lines[r*4+1],*spent=self.lines[r*4+2],*remain=self.lines[r*4+3];
         UIView *track=self.meters[r];
         detail.hidden=spent.hidden=YES;name.hidden=remain.hidden=track.hidden=r>=count;
         if(r>=count)continue;
+        remain.accessibilityLabel=nil;
         CGFloat top=r*rowH;
         int p=values[r]; UIColor *tint=_old[slots[r]]||p==-2?UIColor.systemGrayColor:(p>=0&&p<=threshold?UIColor.systemOrangeColor:base);
         name.textAlignment=remain.textAlignment=NSTextAlignmentCenter;
         name.font=[UIFont systemFontOfSize:9*k weight:UIFontWeightSemibold];name.textColor=UIColor.whiteColor;
         remain.font=[UIFont monospacedDigitSystemFontOfSize:11*k weight:UIFontWeightBold];remain.textColor=tint;
         name.frame=CGRectMake(pad,top+2*k,width-2*pad,12*k);remain.frame=CGRectMake(pad,top+14*k,width-2*pad,15*k);
-        name.text=[shortNames[slots[r]] stringByAppendingString:_old[slots[r]]?@"·旧":@""];
+        NSString *tag=shortNames[slots[r]];
+        if(slots[r]==QHClaudeSlot && p>=0)tag=periods[r]?@"CL·周":@"CL·5h";
+        name.text=[tag stringByAppendingString:_old[slots[r]]?@"·旧":@""];
         NSString *balance=money[r];if(balance){balance=[[balance stringByReplacingOccurrencesOfString:@"CNY " withString:@"¥"] stringByReplacingOccurrencesOfString:@"USD " withString:@"$"];}
         remain.text=p==-2?@"待更新":(balance?:[NSString stringWithFormat:@"%d%%",p]);
-        remain.accessibilityLabel=[NSString stringWithFormat:@"%@ %@",QHName(slots[r]),balance?:remain.text];
+        remain.accessibilityLabel=[NSString stringWithFormat:@"%@ %@ %@",QHName(slots[r]),p<0?@"":(periods[r]?@"每周":@"五小时"),balance?:remain.text];
         track.hidden=balance!=nil||p==-2;track.frame=CGRectMake(pad,top+30*k,width-2*pad,2*k);track.layer.cornerRadius=k;
         UIView *fill=track.subviews.firstObject;fill.backgroundColor=tint;fill.frame=CGRectMake(0,0,(width-2*pad)*MAX(0,p)/100.0,2*k);fill.layer.cornerRadius=k;
     }
@@ -263,8 +269,9 @@ static NSString *QHName(int slot){
     if(!style||threshold>50)threshold=10;
     int turn=(int)(NSDate.date.timeIntervalSince1970/interval);
     uint64_t now=(uint64_t)(NSDate.date.timeIntervalSince1970/60);
-    int slots[8],pct[8],periods[8],times[8],count=0;
-    NSString *money[8]={nil};
+    int slots[QHRowCapacity],pct[QHRowCapacity],periods[QHRowCapacity],times[QHRowCapacity],count=0;
+    int week=-1,weekETA=-1;
+    NSString *money[QHRowCapacity]={nil};
     for(int slot=0;slot<8;slot++) {
         uint64_t data=0;
         if(!(word&(1ULL<<slot))||_slots[slot]<0||notify_get_state(_slots[slot],&data)!=0||!data)continue;
@@ -274,8 +281,15 @@ static NSString *QHName(int slot){
         _old[slot]=age>=15;
         int period=turn%2,minutes=-1,val=-1;
         if(slot<3){
-            val=QHValue(data,now,period,&minutes);
-            if(val<0){period=1-period;val=QHValue(data,now,period,&minutes);}
+            if(slot==QHClaudeSlot){
+                period=0;
+                val=QHValue(data,now,0,&minutes);
+                week=QHValue(data,now,1,&weekETA);
+                if(val<0){period=1;val=week;minutes=weekETA;week=-1;}
+            }else{
+                val=QHValue(data,now,period,&minutes);
+                if(val<0){period=1-period;val=QHValue(data,now,period,&minutes);}
+            }
             if(val<0)continue;
         }else{
             int unit=(data>>40)&3;
@@ -353,8 +367,25 @@ static NSString *QHName(int slot){
     }
     BOOL narrow=self.compact&&(style&(1ULL<<53));
     BOOL dockAll=self.compact&&count>1&&(pinned||(style&(1ULL<<55)));
+    // Choose vendors first. Fan out Claude only after pinning and rotation,
+    // so the two windows always stay together without extra rotation slots.
+    if(self.compact&&!dockAll){
+        slots[0]=slots[idx];pct[0]=missing?-2:p;periods[0]=i;times[0]=eta;
+        money[0]=missing?nil:money[idx];count=1;idx=0;
+    }
+    if(week>=0&&count<QHRowCapacity){
+        for(int r=0;r<count;r++)if(slots[r]==QHClaudeSlot&&pct[r]>=0&&periods[r]==0){
+            for(int j=count;j>r+1;j--){
+                slots[j]=slots[j-1];pct[j]=pct[j-1];periods[j]=periods[j-1];
+                times[j]=times[j-1];money[j]=money[j-1];
+            }
+            slots[r+1]=QHClaudeSlot;pct[r+1]=week;periods[r+1]=1;
+            times[r+1]=weekETA;money[r+1]=nil;count++;break;
+        }
+    }
+    stacked=!self.compact&&count>1;
+    dockAll=self.compact&&count>1;
     BOOL narrowRows=narrow;
-    if(narrowRows&&!dockAll){slots[0]=slots[idx];pct[0]=missing?-2:p;periods[0]=i;times[0]=eta;money[0]=missing?nil:money[idx];count=1;idx=0;}
     if(dockAll){width=MAX(66,86*scale);height=MIN(CGRectGetHeight(box)-84,count*42*scale);}
     if(narrowRows){width=MAX(34,42*scale);height=MIN(MAX(1,CGRectGetHeight(box)-82),count*MAX(28,34*scale));}
     if(stacked){width=MIN(CGRectGetWidth(box)-6,242*scale);height=MIN(CGRectGetHeight(box)-84,scale*(12+count*61));}
