@@ -80,7 +80,7 @@ static NSString *QHReset(int eta){
     for(QHItem *it in self.items)h+=self.mini?[self tileHeight:it]:[self groupHeight:it];
     return h;
 }
-- (UIColor *)tint:(int)pct second:(BOOL)second old:(BOOL)old {
+- (UIColor *)tint:(int)pct second:(BOOL)second old:(BOOL)old { // second: short (5h) window
     if(old)return UIColor.systemGrayColor;
     if(pct<=self.threshold)return UIColor.systemOrangeColor;
     NSArray *first=@[QHHex(0x5fe0c0),QHHex(0x7aa8ff),QHHex(0xb99cff),QHHex(0xff8fc0)];
@@ -113,7 +113,7 @@ static NSString *QHReset(int eta){
             int pct=w?it.b:it.a,eta=w?it.etaB:it.etaA;
             if(pct<0)continue;
             QHText(w?@"本周":@"5 时",CGRectMake(14*k,y,34*k,18*k),11*k,NO,gray,NSTextAlignmentLeft);
-            QHBar(CGRectMake(52*k,y+7*k,126*k,4*k),pct,[self tint:pct second:(w&&it.a>=0) old:it.old]);
+            QHBar(CGRectMake(52*k,y+7*k,126*k,4*k),pct,[self tint:pct second:(w==0) old:it.old]);
             QHText([NSString stringWithFormat:@"%d%%",pct],CGRectMake(182*k,y,46*k,18*k),14*k,YES,white,NSTextAlignmentRight);
             NSString *sub=[NSString stringWithFormat:@"已用 %d%%%@",100-pct,QHReset(eta)];
             QHText(sub,CGRectMake(52*k,y+15*k,176*k,13*k),9.5*k,NO,gray,NSTextAlignmentLeft);
@@ -144,10 +144,10 @@ static NSString *QHReset(int eta){
             CGFloat radius=(self.narrow?12.5:16)*k,lw=(self.narrow?2.6:3.2)*k;
             CGPoint c=CGPointMake(W/2,y+radius+6*k);
             int first=it.a>=0?it.a:it.b;
-            UIColor *ca=[self tint:first second:NO old:it.old];
+            UIColor *ca=[self tint:first second:(it.a>=0) old:it.old];
             QHRing(c,radius,lw,first,ca);
             BOOL two=it.a>=0&&it.b>=0;
-            UIColor *cb=two?[self tint:it.b second:YES old:it.old]:nil;
+            UIColor *cb=two?[self tint:it.b second:NO old:it.old]:nil;
             if(two)QHRing(c,radius-(self.narrow?4:5)*k,lw,it.b,cb);
             QHText(tag,CGRectMake(c.x-6*k,c.y-5*k,12*k,10*k),7*k,YES,white,NSTextAlignmentCenter);
             line.origin.y=CGRectGetMaxY(CGRectMake(0,c.y,0,radius))+4*k;

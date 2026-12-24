@@ -123,7 +123,7 @@ private struct OneWindow { let label:String; let left:Int; let reset:Date? }
             if let money = info.money {
                 Text(money).font(.system(size:30,weight:.bold,design:.rounded)).monospacedDigit()
             }
-            ForEach(info.windows.indices,id:\.self) { i in windowRow(info.windows[i],second:i > 0) }
+            ForEach(info.windows.indices,id:\.self) { i in windowRow(info.windows[i],second:info.windows[i].label.hasSuffix("h")) }
             if info.money == nil && info.windows.isEmpty { Text(info.note).font(.footnote).foregroundColor(.secondary) }
         }
         .padding(16)
