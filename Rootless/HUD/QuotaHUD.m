@@ -10,9 +10,22 @@ static NSString *QHName(int slot){
 @property(nonatomic) int slot,a,b,etaA,etaB; // a: 5h, b: weekly, -1 when absent
 @property(nonatomic) BOOL old;
 @property(nonatomic,copy) NSString *money;
+@property(nonatomic) int left; // wallet: percent of the balance after the last top-up
 @end
 @implementation QHItem
 @end
+// A balance that rises is a top-up: that amount becomes the full ring.
+static int QHWalletLeft(int slot,int unit,long long cents,BOOL old){
+    NSString *key=[NSString stringWithFormat:@"QH25Wallet-%d-%d",slot,unit];
+    NSArray *saved=[NSUserDefaults.standardUserDefaults arrayForKey:key];
+    long long full=saved.count==2?[saved[0] longLongValue]:0,last=saved.count==2?[saved[1] longLongValue]:0;
+    if(cents>=0 && (!saved || (!old && cents!=last))){
+        if(!saved || cents>last || cents>full)full=cents;
+        [NSUserDefaults.standardUserDefaults setObject:@[@(full),@(cents)] forKey:key];
+    }
+    if(cents<=0 || full<=0)return 0;
+    return (int)MAX(1,MIN(100,llround(cents*100.0/full)));
+}
 static UIColor *QHHex(int v){return [UIColor colorWithRed:((v>>16)&255)/255.0 green:((v>>8)&255)/255.0 blue:(v&255)/255.0 alpha:1];}
 static void QHText(NSString *s,CGRect r,CGFloat size,BOOL bold,UIColor *c,NSTextAlignment align){
     if(!s.length)return;
@@ -53,11 +66,13 @@ static NSString *QHReset(int eta){
 @end
 @implementation QHCardView
 - (CGFloat)tileHeight:(QHItem *)it {
-    if(it.money || (it.a<0&&it.b<0))return self.narrow?32:40;
+    if(it.money)return self.narrow?46:60;
+    if(it.a<0&&it.b<0)return self.narrow?32:40;
     return self.narrow?46:60;
 }
 - (CGFloat)groupHeight:(QHItem *)it {
-    if(it.money || (it.a<0&&it.b<0))return 30;
+    if(it.money)return 40;
+    if(it.a<0&&it.b<0)return 30;
     return 22+30*((it.a>=0)+(it.b>=0));
 }
 - (CGFloat)unitHeight {
@@ -89,6 +104,10 @@ static NSString *QHReset(int eta){
         if(it.money)QHText(it.money,right,15*k,YES,it.old?gray:white,NSTextAlignmentRight);
         else QHText(single?@"待更新":@"剩余",right,10*k,NO,gray,NSTextAlignmentRight);
         y+=head*k;
+        if(it.money){
+            QHBar(CGRectMake(14*k,y,214*k,4*k),it.left,[self tint:it.left second:NO old:it.old]);
+            y+=10*k;
+        }
         if(single)continue;
         for(int w=0;w<2;w++){
             int pct=w?it.b:it.a,eta=w?it.etaB:it.etaA;
@@ -110,11 +129,17 @@ static NSString *QHReset(int eta){
         CGFloat h=[self tileHeight:it]*k;
         NSString *tag=tags[it.slot];
         CGRect line=CGRectMake(2*k,0,W-4*k,12*k);
-        if(it.money || (it.a<0&&it.b<0)){
+        if(it.money){
+            CGFloat radius=(self.narrow?12.5:16)*k,lw=(self.narrow?2.6:3.2)*k;
+            CGPoint c=CGPointMake(W/2,y+radius+6*k);
+            QHRing(c,radius,lw,it.left,[self tint:it.left second:NO old:it.old]);
+            QHText(tag,CGRectMake(c.x-8*k,c.y-5*k,16*k,10*k),7*k,YES,white,NSTextAlignmentCenter);
+            NSString *v=[[it.money stringByReplacingOccurrencesOfString:@"CNY " withString:@"¥"] stringByReplacingOccurrencesOfString:@"USD " withString:@"$"];
+            line.origin.y=c.y+radius+4*k;
+            QHText(v,line,10*k,YES,it.old?gray:white,NSTextAlignmentCenter);
+        }else if(it.a<0&&it.b<0){
             line.origin.y=y+h*.16;QHText(tag,line,8.5*k,YES,gray,NSTextAlignmentCenter);
-            NSString *v=it.money?:@"待更新";
-            v=[[v stringByReplacingOccurrencesOfString:@"CNY " withString:@"¥"] stringByReplacingOccurrencesOfString:@"USD " withString:@"$"];
-            line.origin.y=y+h*.52;QHText(v,line,10*k,YES,it.old||!it.money?gray:white,NSTextAlignmentCenter);
+            line.origin.y=y+h*.52;QHText(@"待更新",line,10*k,YES,gray,NSTextAlignmentCenter);
         }else{
             CGFloat radius=(self.narrow?12.5:16)*k,lw=(self.narrow?2.6:3.2)*k;
             CGPoint c=CGPointMake(W/2,y+radius+6*k);
@@ -302,6 +327,7 @@ static NSString *QHReset(int eta){
             int64_t cents=(int64_t)(data&0xffffffffffULL);
             if(cents&(1LL<<39))cents-=1LL<<40;
             it.money=[NSString stringWithFormat:@"%@ %.2f",unit==1?@"USD":@"CNY",cents/100.0];
+            it.left=QHWalletLeft(slot,(int)unit,(long long)cents,it.old);
         }
         [items addObject:it];
     }
