@@ -36,7 +36,7 @@ lipo -create "$work/arm64.dylib" "$work/arm64e.dylib" -output "$work/QuotaHUD.dy
 codesign -f -s - --timestamp=none "$work/QuotaHUD.dylib"
 python3 "$here/stage.py" "$app" "$work/QuotaHUD.dylib" "$work/tree"
 export COPYFILE_DISABLE=1
-pkg="$here/QuotaOne_2.0.1_iphoneos-arm64.deb"
+pkg="$here/QuotaOne_2.1.0_iphoneos-arm64.deb"
 dpkg-deb --root-owner-group -Zxz --build "$work/tree" "$pkg"
 dpkg-deb --info "$pkg"
 dpkg-deb --extract "$pkg" "$work/verify"
