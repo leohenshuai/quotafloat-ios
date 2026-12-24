@@ -5,7 +5,7 @@ struct QuotaOneApp: App {
     var body: some Scene { WindowGroup { QuotaOneHome() } }
 }
 
-private struct OneWindow { let label:String; let left:Int; let reset:Date? }
+private struct OneWindow { let label:String; let left:Int; let reset:Date?; var short = false }
 
 @MainActor private struct QuotaOneHome: View {
     @ObservedObject var config = ProviderConfigStore.shared
@@ -123,7 +123,7 @@ private struct OneWindow { let label:String; let left:Int; let reset:Date? }
             if let money = info.money {
                 Text(money).font(.system(size:30,weight:.bold,design:.rounded)).monospacedDigit()
             }
-            ForEach(info.windows.indices,id:\.self) { i in windowRow(info.windows[i],second:info.windows[i].label.hasSuffix("h")) }
+            ForEach(info.windows.indices,id:\.self) { i in windowRow(info.windows[i],second:info.windows[i].short) }
             if info.money == nil && info.windows.isEmpty { Text(info.note).font(.footnote).foregroundColor(.secondary) }
         }
         .padding(16)
@@ -268,7 +268,7 @@ private struct OneWindow { let label:String; let left:Int; let reset:Date? }
                 if let u = w.utilization(poolKind:pool.kind,unlimited:pool.unlimited) {
                     let used = NSDecimalNumber(decimal:u.percent).doubleValue
                     if used.isFinite && used >= 0 {
-                        rows.append(OneWindow(label:QuotaFormat.windowLabel(w),left:Int(max(0,100-used)),reset:w.resetsAt))
+                        rows.append(OneWindow(label:QuotaFormat.windowLabel(w),left:Int(max(0,100-used)),reset:w.resetsAt,short:(w.duration ?? 86400) < 86400 || w.id == "5h"))
                     }
                 }
             }
