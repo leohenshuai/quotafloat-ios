@@ -143,20 +143,20 @@ static NSString *QHReset(int eta){
         }else{
             CGFloat radius=(self.narrow?12.5:16)*k,lw=(self.narrow?2.6:3.2)*k;
             CGPoint c=CGPointMake(W/2,y+radius+6*k);
-            // Outer ring is the weekly quota; the 5h quota sits inside it.
+            // Outer ring is the 5h quota; the weekly quota sits inside it.
             BOOL two=it.a>=0&&it.b>=0;
-            int first=it.b>=0?it.b:it.a;
-            UIColor *ca=[self tint:first second:(it.b<0) old:it.old];
+            int first=it.a>=0?it.a:it.b;
+            UIColor *ca=[self tint:first second:(it.a>=0) old:it.old];
             QHRing(c,radius,lw,first,ca);
-            UIColor *cb=two?[self tint:it.a second:YES old:it.old]:nil;
-            if(two)QHRing(c,radius-(self.narrow?4:5)*k,lw,it.a,cb);
+            UIColor *cb=two?[self tint:it.b second:NO old:it.old]:nil;
+            if(two)QHRing(c,radius-(self.narrow?4:5)*k,lw,it.b,cb);
             QHText(tag,CGRectMake(c.x-6*k,c.y-5*k,12*k,10*k),7*k,YES,white,NSTextAlignmentCenter);
             line.origin.y=CGRectGetMaxY(CGRectMake(0,c.y,0,radius))+4*k;
             if(two){
                 CGRect l=line,r=line;l.size.width=W/2-3*k;r.origin.x=W/2+2*k;r.size.width=W/2-3*k;
-                QHText([NSString stringWithFormat:@"%d",it.b],l,10*k,YES,ca,NSTextAlignmentRight);
+                QHText([NSString stringWithFormat:@"%d",it.a],l,10*k,YES,ca,NSTextAlignmentRight);
                 QHText(@"·",CGRectMake(W/2-2*k,line.origin.y,4*k,12*k),9*k,NO,gray,NSTextAlignmentCenter);
-                QHText([NSString stringWithFormat:@"%d",it.a],r,10*k,YES,cb,NSTextAlignmentLeft);
+                QHText([NSString stringWithFormat:@"%d",it.b],r,10*k,YES,cb,NSTextAlignmentLeft);
             }else QHText([NSString stringWithFormat:@"%d%%",first],line,10*k,YES,ca,NSTextAlignmentCenter);
         }
         y+=h;

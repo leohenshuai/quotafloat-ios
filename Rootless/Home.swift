@@ -213,7 +213,7 @@ private struct OneWindow { let label:String; let left:Int; let reset:Date?; var 
                     if selectedDockMask == 0 && !dockAll {
                         Picker("轮播间隔",selection:$interval) { ForEach([3,5,10,15,30],id:\.self) { i in Text("\(i) 秒").tag(i) } }
                     }
-                } header: { Text("贴边") } footer: { Text("收起后是双环：外圈每周，内圈 5 小时。钱包显示余额。") }
+                } header: { Text("贴边") } footer: { Text("收起后是双环：外圈 5 小时，内圈每周。钱包显示余额。") }
                 Section {
                     Toggle("锁定并触摸穿透",isOn:$fixed)
                 } footer: { Text(fixed ? "已锁定：点击会穿过悬浮窗。在这里解锁。" : "拖动定位，轻点展开或收起，长按关闭。") }
