@@ -35,7 +35,11 @@ def stage(root,fixture=False):
     provider=ios/'Providers/ProviderConfigStore.swift'
     if provider.is_file() or not fixture:
         subprocess.run(['git','apply',HERE/'provider-retention.patch'],cwd=root,check=True)
-        provider.write_text(provider.read_text()+'\n'+(HERE/'DirectoryBackup.swift').read_text())
+        text=provider.read_text()
+        wake='        Task { @MainActor in ProviderConfigStore.shared.authRevision &+= 1 }'
+        assert text.count(wake)==1
+        text=text.replace(wake,'        if CommandLine.arguments.contains("--quota-worker") { return }\n'+wake)
+        provider.write_text(text+'\n'+(HERE/'DirectoryBackup.swift').read_text())
     sheet=ios/'Views/Providers/QuotaDetailSheet.swift'
     assert 'GlobalQuotaPublisher' in sheet.read_text() and 'MinisQuotaRenderer' not in sheet.read_text()
     sheet.write_text(sheet.read_text()+'\n'+(HERE/'Home.swift').read_text()+'\n'+(HERE/'ProviderTools.swift').read_text()+'\n'+(HERE/'Worker.swift').read_text()+'\n'+(HERE/'OneCopyPicker.swift').read_text())

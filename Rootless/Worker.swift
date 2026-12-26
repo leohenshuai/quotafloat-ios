@@ -241,7 +241,7 @@ private final class OneTransport:NSObject,QuotaHTTPTransport,URLSessionTaskDeleg
                 let seconds=auth ? 900 : min(1800,60*(1<<n))
                 let floor=Date().addingTimeInterval(Double(unlocked ? seconds : max(900,seconds)))
                 backoff[j.slot]=max(floor,http?.retryAfter ?? .distantPast)
-                if auth {report.auth+=1;bits &= ~(UInt64(1)<<j.slot)} else {report.retry+=1}
+                if auth {report.auth+=1} else {report.retry+=1} // last good row stays, greyed by age
             }
         }
         guard !foreground,OneIPC.plan?.epoch==plan.epoch else{return}
@@ -257,15 +257,14 @@ private final class OneTransport:NSObject,QuotaHTTPTransport,URLSessionTaskDeleg
         guard GlobalQuotaPublisher.slot(adapter.vendor)==j.slot else {throw URLError(.badURL)}
         let sid=QuotaSubjectID(vendor:adapter.vendor,accountKey:"worker")
         var key:String?,headers=[String:String]()
-        // Reuse only the app's own unexpired session. No refresh token rotation in this process.
+        // Renew expiring sessions with the app's own managers. Jobs only run while
+        // the app is not in front, so the two processes do not rotate concurrently.
         switch adapter.vendor {
         case .codexSubscription:
-            if let s=ProviderKeychainHelper.loadOAuthToken(instanceId:j.id,as:CodexTokenStorage.self), (s.expireDate ?? .distantFuture)>Date() {
-                key=s.accessToken
-                if let account=s.accountId {headers["ChatGPT-Account-Id"]=account}
-            }
+            key=try await CodexOAuthManager.shared.validAccessToken(instanceId:j.id)
+            if let account=ProviderKeychainHelper.loadOAuthToken(instanceId:j.id,as:CodexTokenStorage.self)?.accountId {headers["ChatGPT-Account-Id"]=account}
         case .claudeSubscription:
-            if let s=ProviderKeychainHelper.loadOAuthToken(instanceId:j.id,as:ClaudeTokenStorage.self), (s.expireDate ?? .distantFuture)>Date() {key=s.accessToken}
+            key=try await ClaudeOAuthManager.shared.validAccessToken(instanceId:j.id)
         default:
             key=ProviderKeychainHelper.loadAPIKey(instanceId:j.id,caller:"quota-one-worker")
         }

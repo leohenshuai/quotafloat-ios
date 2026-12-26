@@ -7,7 +7,7 @@ static inline int QHValue(uint64_t w, uint64_t now, int slot, int *eta) {
     uint64_t age = (now - (w >> 42)) & 0x3fffffULL;
     int pct = (int)((w >> (7*slot)) & 127);
     int span = (int)((w >> (14+14*slot)) & 16383);
-    if (age >= 60 || pct > 100 || (span && span <= (int)age)) return -1;
+    if (age >= 1440 || pct > 100 || (span && span <= (int)age)) return -1;
     if (span) *eta = span - (int)age;
     return pct;
 }

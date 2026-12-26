@@ -1,3 +1,4 @@
+#import <objc/message.h>
 #import <UIKit/UIKit.h>
 #import <notify.h>
 #import <os/log.h>
@@ -163,11 +164,19 @@ static NSString *QHReset(int eta){
     }
 }
 @end
+// Autorotation is disabled; the panel applies the front app's orientation itself.
+@interface QHRootController:UIViewController
+@end
+@implementation QHRootController
+- (BOOL)shouldAutorotate { return NO; }
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskPortrait; }
+@end
 @interface QHWindow:UIWindow
 @property(nonatomic) BOOL touchLocked;
 @end
 @implementation QHWindow
 - (BOOL)canBecomeKeyWindow { return NO; }
+- (BOOL)_shouldAutorotateToInterfaceOrientation:(long long)o { return NO; }
 - (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
     if(self.touchLocked || !CGRectContainsPoint(self.bounds,p))return nil;
     return [super hitTest:p withEvent:e];
@@ -184,34 +193,62 @@ static NSString *QHReset(int eta){
 @property(nonatomic) BOOL dragging,rightEdge,manualDock,fixed;
 @property(nonatomic) CGPoint expandedOrigin;
 @property(nonatomic) CGRect previousBox;
+@property(nonatomic) CGRect place; // window frame in the front app's orientation
+@property(nonatomic) long orientation;
 @property(nonatomic) BOOL geometryKnown;
 // Persist semantic left/right, independent of orientation-dependent coordinates.
 @property(nonatomic) NSTimeInterval lastTouch;
 @property(nonatomic) int edge,idle,expandedAnchor; // 0 free, 1 left, 2 right
 @end
 @implementation QHPanel
+- (long)frontOrientation {
+    // SpringBoard private API: orientation of the app currently on screen.
+    SEL sel=NSSelectorFromString(@"_frontMostAppOrientation");
+    UIApplication *app=UIApplication.sharedApplication;
+    if(![app respondsToSelector:sel])return 1;
+    long o=((long (*)(id,SEL))objc_msgSend)(app,sel);
+    return (o>=1&&o<=4)?o:1;
+}
 - (CGRect)screenBox {
-    CGRect b=self.win.windowScene.coordinateSpace.bounds;
-    return CGRectIsEmpty(b)?UIScreen.mainScreen.bounds:b;
+    CGRect b=UIScreen.mainScreen.fixedCoordinateSpace.bounds;
+    if(self.orientation<3)return b;
+    // Landscape: clear the notch side, and offset y so the portrait margins
+    // (48 top / 34 bottom) become 8 / 21.
+    CGFloat w=CGRectGetWidth(b),h=CGRectGetHeight(b),notch=h>=812?47:0;
+    CGFloat left=self.orientation==3?notch:0,right=self.orientation==4?notch:0;
+    return CGRectMake(left,-40,h-left-right,w+53);
+}
+- (void)apply:(CGRect)f {
+    self.place=f;
+    CGRect b=UIScreen.mainScreen.fixedCoordinateSpace.bounds;
+    CGFloat W=CGRectGetWidth(b),H=CGRectGetHeight(b),x=CGRectGetMidX(f),y=CGRectGetMidY(f),angle=0;
+    CGPoint c=CGPointMake(x,y);
+    if(self.orientation==2){c=CGPointMake(W-x,H-y);angle=M_PI;}
+    else if(self.orientation==3){c=CGPointMake(W-y,x);angle=M_PI_2;}
+    else if(self.orientation==4){c=CGPointMake(y,H-x);angle=-M_PI_2;}
+    self.win.transform=CGAffineTransformIdentity;
+    self.win.bounds=CGRectMake(0,0,CGRectGetWidth(f),CGRectGetHeight(f));
+    self.win.center=[self.win.windowScene.coordinateSpace convertPoint:c fromCoordinateSpace:UIScreen.mainScreen.fixedCoordinateSpace];
+    self.win.transform=CGAffineTransformMakeRotation(angle);
 }
 - (void)rememberSide {
     [NSUserDefaults.standardUserDefaults setInteger:self.rightEdge?2:1 forKey:@"QH17DockSide"];
 }
 - (void)clamp {
-    CGRect box=[self screenBox],f=self.win.frame;
+    CGRect box=[self screenBox],f=self.place;
     CGFloat inset=self.compact?0:3;
     f.origin.x=MAX(CGRectGetMinX(box)+inset,MIN(f.origin.x,CGRectGetMaxX(box)-CGRectGetWidth(f)-inset));
     f.origin.y=MAX(CGRectGetMinY(box)+48,MIN(f.origin.y,CGRectGetMaxY(box)-CGRectGetHeight(f)-34));
-    self.win.frame=f;
+    [self apply:f];
 }
 - (void)remember {
-    self.expandedOrigin=self.win.frame.origin;
+    self.expandedOrigin=self.place.origin;
     [NSUserDefaults.standardUserDefaults setObject:NSStringFromCGPoint(self.expandedOrigin) forKey:@"QH17Origin"];
 }
 - (void)dock:(BOOL)manual {
     if(self.compact||self.dragging)return;
-    self.expandedOrigin=self.win.frame.origin;
-    self.rightEdge=self.edge==2||(self.edge!=1&&(self.expandedAnchor!=0?self.expandedAnchor==2:CGRectGetMidX(self.win.frame)>=CGRectGetMidX([self screenBox])));
+    self.expandedOrigin=self.place.origin;
+    self.rightEdge=self.edge==2||(self.edge!=1&&(self.expandedAnchor!=0?self.expandedAnchor==2:CGRectGetMidX(self.place)>=CGRectGetMidX([self screenBox])));
     [self rememberSide];
     self.manualDock=manual;self.compact=YES;
 }
@@ -219,14 +256,16 @@ static NSString *QHReset(int eta){
     if(self.fixed)return;
     self.lastTouch=NSProcessInfo.processInfo.systemUptime;
     self.dragging=YES;
-    CGPoint p=[g translationInView:nil]; self.win.center=CGPointMake(self.win.center.x+p.x,self.win.center.y+p.y);
-    [g setTranslation:CGPointZero inView:nil];[self clamp];
+    // Translation inside the rotated window is already in logical axes.
+    UIView *root=self.win.rootViewController.view;
+    CGPoint p=[g translationInView:root]; [self apply:CGRectOffset(self.place,p.x,p.y)];
+    [g setTranslation:CGPointZero inView:root];[self clamp];
     if(g.state==UIGestureRecognizerStateEnded||g.state==UIGestureRecognizerStateCancelled||g.state==UIGestureRecognizerStateFailed){
         self.dragging=NO;
         if(self.compact){
-            self.rightEdge=self.edge==2||(self.edge!=1&&CGRectGetMidX(self.win.frame)>=CGRectGetMidX([self screenBox]));
+            self.rightEdge=self.edge==2||(self.edge!=1&&CGRectGetMidX(self.place)>=CGRectGetMidX([self screenBox]));
             [self rememberSide];
-            self.expandedOrigin=CGPointMake(self.expandedOrigin.x,self.win.frame.origin.y);
+            self.expandedOrigin=CGPointMake(self.expandedOrigin.x,self.place.origin.y);
             [NSUserDefaults.standardUserDefaults setObject:NSStringFromCGPoint(self.expandedOrigin) forKey:@"QH17Origin"];
         }else { self.expandedAnchor=0; [NSUserDefaults.standardUserDefaults setInteger:0 forKey:@"QH17ExpandedAnchor"]; [self remember]; }
         [self render];
@@ -242,7 +281,7 @@ static NSString *QHReset(int eta){
         [self rememberSide];
         self.expandedAnchor=self.rightEdge?2:1;
         [NSUserDefaults.standardUserDefaults setInteger:self.expandedAnchor forKey:@"QH17ExpandedAnchor"];
-        self.expandedOrigin=self.win.frame.origin;
+        self.expandedOrigin=self.place.origin;
         self.compact=NO;self.manualDock=NO;
     }else [self dock:YES];
     [self render];
@@ -259,14 +298,14 @@ static NSString *QHReset(int eta){
     }
     if(!self.win)self.win=[[QHWindow alloc] initWithFrame:CGRectMake(14,88,186,48)];
     self.win.windowLevel=UIWindowLevelStatusBar+1;
-    self.win.rootViewController=[UIViewController new];
+    self.win.rootViewController=[QHRootController new];
     NSString *old=[[NSUserDefaults standardUserDefaults] stringForKey:@"QH17Origin"];
     CGPoint p=old?CGPointFromString(old):CGPointMake(14,88);
     NSInteger savedSide=[NSUserDefaults.standardUserDefaults integerForKey:@"QH17DockSide"];
     self.rightEdge=savedSide==2;
     self.expandedAnchor=(int)[NSUserDefaults.standardUserDefaults integerForKey:@"QH17ExpandedAnchor"];
     if(self.expandedAnchor<0||self.expandedAnchor>2)self.expandedAnchor=0;
-    self.expandedOrigin=p;self.win.frame=CGRectMake(p.x,p.y,230,72);
+    self.expandedOrigin=p;self.orientation=1;[self apply:CGRectMake(p.x,p.y,230,72)];
     self.lastTouch=NSProcessInfo.processInfo.systemUptime;
     UIView *v=self.win.rootViewController.view;
     v.backgroundColor=[UIColor colorWithRed:.078 green:.11 blue:.157 alpha:1];
@@ -315,7 +354,7 @@ static NSString *QHReset(int eta){
         uint64_t data=0;
         if(!(word&(1ULL<<slot))||_slots[slot]<0||notify_get_state(_slots[slot],&data)!=0||!data)continue;
         uint64_t age=(now-(data>>42))&0x3fffffULL;
-        uint64_t maxAge=(style&(1ULL<<54))?60:15;
+        uint64_t maxAge=1440; // stale rows stay visible, greyed after 15 min
         if(age>=maxAge)continue;
         QHItem *it=[QHItem new];it.slot=slot;it.old=age>=15;it.a=it.b=it.etaA=it.etaB=-1;
         if(slot<3){
@@ -358,12 +397,13 @@ static NSString *QHReset(int eta){
         self.lastTouch=uptime;
         if(!self.manualDock)self.compact=NO;
     }
+    self.orientation=[self frontOrientation];
     CGRect geometry=[self screenBox];
     if(self.geometryKnown && !CGRectEqualToRect(geometry,self.previousBox)) {
         // Preserve the side; only remap vertical position to the new screen.
-        CGFloat oldTravel=MAX(1,CGRectGetHeight(self.previousBox)-82-CGRectGetHeight(self.win.frame));
+        CGFloat oldTravel=MAX(1,CGRectGetHeight(self.previousBox)-82-CGRectGetHeight(self.place));
         CGFloat fraction=MAX(0,MIN(1,(self.expandedOrigin.y-CGRectGetMinY(self.previousBox)-48)/oldTravel));
-        CGFloat newTravel=MAX(0,CGRectGetHeight(geometry)-82-CGRectGetHeight(self.win.frame));
+        CGFloat newTravel=MAX(0,CGRectGetHeight(geometry)-82-CGRectGetHeight(self.place));
         self.expandedOrigin=CGPointMake(self.expandedOrigin.x,CGRectGetMinY(geometry)+48+fraction*newTravel);
         self.dragging=NO;
         os_log(OS_LOG_DEFAULT,"QuotaHUD: geometry changed, retaining side");
@@ -405,7 +445,7 @@ static NSString *QHReset(int eta){
     if(self.compact)frame.origin.x=right?CGRectGetMaxX(box)-width:CGRectGetMinX(box);
     else if(self.expandedAnchor==1)frame.origin.x=CGRectGetMinX(box)+3;
     else if(self.expandedAnchor==2)frame.origin.x=CGRectGetMaxX(box)-width-3;
-    self.win.frame=frame;[self clamp];
+    [self apply:frame];[self clamp];
     self.win.layer.cornerRadius=(self.compact?13:18)*k;
     self.win.layer.maskedCorners=!self.compact? (kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner|kCALayerMinXMaxYCorner|kCALayerMaxXMaxYCorner) : (right?(kCALayerMinXMinYCorner|kCALayerMinXMaxYCorner):(kCALayerMaxXMinYCorner|kCALayerMaxXMaxYCorner));
     card.frame=CGRectMake(0,0,width,height);
