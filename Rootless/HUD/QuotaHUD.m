@@ -77,7 +77,8 @@ static NSString *QHReset(int eta){
     return 22+30*((it.a>=0)+(it.b>=0));
 }
 - (CGFloat)unitHeight {
-    CGFloat h=self.mini?0:16+9*MAX(0,(int)self.items.count-1);
+    // Docked: keep the last value clear of the rounded bottom corner.
+    CGFloat h=self.mini?8:16+9*MAX(0,(int)self.items.count-1);
     for(QHItem *it in self.items)h+=self.mini?[self tileHeight:it]:[self groupHeight:it];
     return h;
 }
@@ -135,6 +136,8 @@ static NSString *QHReset(int eta){
             CGPoint c=CGPointMake(W/2,y+radius+6*k);
             QHRing(c,radius,lw,it.left,[self tint:it.left second:NO old:it.old]);
             QHText(tag,CGRectMake(c.x-8*k,c.y-5*k,16*k,10*k),7*k,YES,white,NSTextAlignmentCenter);
+            CGFloat pad=(self.narrow?2:5)*k; // money strings are the widest text
+            line=CGRectMake(pad,line.origin.y,W-2*pad,12*k);
             NSString *v=[[it.money stringByReplacingOccurrencesOfString:@"CNY " withString:@"¥"] stringByReplacingOccurrencesOfString:@"USD " withString:@"$"];
             line.origin.y=c.y+radius+4*k;
             QHText(v,line,10*k,YES,it.old?gray:white,NSTextAlignmentCenter);
