@@ -195,6 +195,7 @@ static NSString *QHReset(int eta){
 @property(nonatomic) CGRect previousBox;
 @property(nonatomic) CGRect place; // window frame in the front app's orientation
 @property(nonatomic) long orientation;
+@property(nonatomic) BOOL landscapeHidden;
 @property(nonatomic) BOOL geometryKnown;
 // Persist semantic left/right, independent of orientation-dependent coordinates.
 @property(nonatomic) NSTimeInterval lastTouch;
@@ -383,6 +384,12 @@ static NSString *QHReset(int eta){
     if(!self.win)[self makeWindow];
     if(!self.win)return;
     NSTimeInterval uptime=NSProcessInfo.processInfo.systemUptime;
+    // Bit 18: hide while the front app is landscape.
+    if((style&(1ULL<<18)) && [self frontOrientation]>=3){
+        self.landscapeHidden=YES;self.dragging=NO;self.win.hidden=YES;return;
+    }
+    // Unhide first so returning to portrait keeps the docked/expanded state.
+    if(self.landscapeHidden){self.landscapeHidden=NO;self.win.hidden=NO;}
     int idle=(style&(1ULL<<50))?((style>>40)&255):10;
     int edge=(style>>48)&3;
     if(idle>60)idle=10;
@@ -475,7 +482,7 @@ static NSString *QHReset(int eta){
     if(notify_register_dispatch(CHANNEL ".style",&style,dispatch_get_main_queue(),^(int n){[self render];})==0)self.styleToken=style;
     self.tick=[NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer){
         if(self.hiddenByUser)return;
-        if(self.resumePending || (self.win && !self.win.hidden))[self render];
+        if(self.resumePending || self.landscapeHidden || (self.win && !self.win.hidden))[self render];
     }];
     for(NSNotificationName event in @[UIScreenCapturedDidChangeNotification,UIApplicationDidBecomeActiveNotification,UISceneDidActivateNotification,UIDeviceOrientationDidChangeNotification]){
         [NSNotificationCenter.defaultCenter addObserverForName:event object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){[self wakeCheck];}];

@@ -21,6 +21,7 @@ private struct OneWindow { let label:String; let left:Int; let reset:Date?; var 
     @AppStorage("qh.refresh") var refresh = 10
     @AppStorage("qh.dockSeconds") var dockSeconds = 10
     @AppStorage("qh.narrowDock") var narrowDock = false
+    @AppStorage("qh.hideLandscape") var hideLandscape = true
     @AppStorage("qh.dockEdge") var dockEdge = 0
     @AppStorage("qh.dockAll") var dockAll = false
     @AppStorage("qh.dockVendor") var dockVendor = -1
@@ -62,7 +63,7 @@ private struct OneWindow { let label:String; let left:Int; let reset:Date?; var 
         .onReceive(Timer.publish(every:30,on:.main,in:.common).autoconnect()) { _ in
             if phase == .active && background.enabled { background.phase(true) }
         }
-        .onChange(of:[size,alpha,color,interval,threshold,refresh,dockSeconds,dockEdge,dockAll ? 1 : 0,fixed ? 1 : 0,dockVendor,dockMask,narrowDock ? 1 : 0]) { _ in sendStyle() }
+        .onChange(of:[size,alpha,color,interval,threshold,refresh,dockSeconds,dockEdge,dockAll ? 1 : 0,fixed ? 1 : 0,dockVendor,dockMask,narrowDock ? 1 : 0,hideLandscape ? 1 : 0]) { _ in sendStyle() }
     }
 
     // MARK: 额度
@@ -196,6 +197,7 @@ private struct OneWindow { let label:String; let left:Int; let reset:Date?; var 
                         ForEach([5,10,15,30,60],id:\.self) { i in Text("\(i) 秒").tag(i) }
                     }
                     Toggle("极窄贴边",isOn:$narrowDock)
+                    Toggle("横屏自动隐藏",isOn:$hideLandscape)
                     Picker("贴边显示",selection:dockMode) {
                         Text("自动轮播").tag(-1)
                         Text("同时显示全部厂商").tag(-2)
@@ -278,7 +280,7 @@ private struct OneWindow { let label:String; let left:Int; let reset:Date?; var 
         return (nil,[],"等待更新")
     }
     private func sendStyle() {
-        hud.configure(size:size,alpha:alpha,color:color,interval:interval,threshold:threshold,refresh:refresh,dockSeconds:dockSeconds,dockEdge:dockEdge,dockAll:dockAll,fixed:fixed,dockMask:selectedDockMask,narrowDock:narrowDock)
+        hud.configure(size:size,alpha:alpha,color:color,interval:interval,threshold:threshold,refresh:refresh,dockSeconds:dockSeconds,dockEdge:dockEdge,dockAll:dockAll,fixed:fixed,dockMask:selectedDockMask,narrowDock:narrowDock,hideLandscape:hideLandscape)
         if !hud.chosen.isEmpty { background.sync(hud) }
     }
     private func refreshVisible() {

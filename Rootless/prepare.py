@@ -50,6 +50,9 @@ def stage(root,fixture=False):
         if not path.is_file() or not path.resolve().is_relative_to(ios.resolve()):continue
         data=path.read_bytes(); changed=data.replace(b'com.openminis.app',BUNDLE.encode())
         if data!=changed:path.write_bytes(changed)
+    launch=ios/'Launch Screen.storyboard'
+    if launch.is_file() or not fixture:
+        assert launch.is_file();shutil.copyfile(HERE/'LaunchScreen.storyboard',launch)
     info=ios/'Info.plist'; pl=plistlib.loads(info.read_bytes())
     pl['CFBundleDisplayName']='余量窗';pl['CFBundleName']='QuotaOne'
     for k in ('CFBundleURLTypes','CFBundleDocumentTypes','UTExportedTypeDeclarations','UTImportedTypeDeclarations','UIApplicationShortcutItems','UIBackgroundModes','BGTaskSchedulerPermittedIdentifiers'):
